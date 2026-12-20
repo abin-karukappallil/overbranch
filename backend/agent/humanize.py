@@ -62,6 +62,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple, TYPE_CHECKING
 
+from context_strategy import get_agent_max_tokens
+
 if TYPE_CHECKING:  # pragma: no cover
     from .shadow_workspace import ShadowWorkspace
 
@@ -822,7 +824,7 @@ def _chat(prompt: str, cancel_token: Any = None) -> str:
         messages=[{"role": "user", "content": prompt}],
         model=DEFAULT_MODEL,
         temperature=0.7,          # wording, not code: some variety is the point
-        max_tokens=8000,
+        max_tokens=get_agent_max_tokens(DEFAULT_MODEL),
         cancel_token=cancel_token,
     )
     return str(resp.get("content") or "")

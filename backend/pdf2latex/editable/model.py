@@ -216,7 +216,7 @@ class Table(Block):
     line_pitch: Optional[float] = None   # contents: baseline pitch inside a wrapped entry, pt
     row_pitch: Optional[float] = None    # contents: baseline pitch from one entry to the next, pt
     # Vision-layout: wrap the table in a float environment (\begin{table}[spec]…\end{table}) when
-    # Gemini verdicts the in-flow placement overflows the page. None keeps the deterministic
+    # the model determines the in-flow placement overflows the page. None keeps the deterministic
     # in-flow emission.
     float_spec: Optional[str] = None
 
@@ -237,7 +237,7 @@ class Figure(Block):
     beside: List["Block"] = field(default_factory=list)   # text set beside the picture (a minipage)
     beside_side: str = ""         # "right" | "left": where that text sits
     # Vision-layout: wrap the figure in a float environment (\begin{figure}[spec]…\end{figure})
-    # when Gemini verdicts the in-flow placement overflows the page. None keeps the deterministic
+    # when the model determines the in-flow placement overflows the page. None keeps the deterministic
     # in-flow {\centering \includegraphics…\par} emission.
     float_spec: Optional[str] = None
 

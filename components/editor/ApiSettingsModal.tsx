@@ -11,16 +11,16 @@ interface ApiSettingsModalProps {
 
 export function ApiSettingsModal({ onClose }: ApiSettingsModalProps) {
   const [keys, setKeys] = useState({
-    groqApiKey: "",
-    geminiApiKey: "",
-    openaiApiKey: "",
+    primary: "",
+    fallback: "",
   });
 
   useEffect(() => {
     try {
       const stored = localStorage.getItem("ob_api_keys");
       if (stored) {
-        setKeys(JSON.parse(stored));
+        const parsed = JSON.parse(stored);
+        setKeys({ primary: parsed.primary || "", fallback: parsed.fallback || "" });
       }
     } catch (e) {
       console.error("Failed to load API keys", e);
@@ -56,39 +56,28 @@ export function ApiSettingsModal({ onClose }: ApiSettingsModalProps) {
         {/* Content Body */}
         <div className="p-4 space-y-4 text-xs">
           <p className="text-[#9E9E9E]">
-            Custom API keys are saved locally in your browser storage and used for direct fallback requests.
+            Optional keys for the configured primary and fallback endpoints. Saved in this browser and used for chat requests.
           </p>
 
           <div className="space-y-3 font-mono">
             <div className="space-y-1">
-              <label className="text-[10px] text-[#9E9E9E] uppercase block font-archivo font-bold">Groq API Key (Primary)</label>
+              <label className="text-[10px] text-[#9E9E9E] uppercase block font-archivo font-bold">Primary API Key</label>
               <Input
                 type="password"
-                placeholder="gsk_..."
-                value={keys.groqApiKey}
-                onChange={(e) => setKeys({ ...keys, groqApiKey: e.target.value })}
+                placeholder="Use server key"
+                value={keys.primary}
+                onChange={(e) => setKeys({ ...keys, primary: e.target.value })}
                 className="bg-[#1A1C22] border-[#282A30] text-[#E2E4E9] placeholder:text-[#62666D] focus-visible:ring-1 focus-visible:ring-[#282A30] font-mono text-xs h-9 rounded-lg"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-[10px] text-[#9E9E9E] uppercase block font-archivo font-bold">Gemini API Key (Fallback)</label>
+              <label className="text-[10px] text-[#9E9E9E] uppercase block font-archivo font-bold">Fallback API Key</label>
               <Input
                 type="password"
-                placeholder="AIzaSy..."
-                value={keys.geminiApiKey}
-                onChange={(e) => setKeys({ ...keys, geminiApiKey: e.target.value })}
-                className="bg-[#1A1C22] border-[#282A30] text-[#E2E4E9] placeholder:text-[#62666D] focus-visible:ring-1 focus-visible:ring-[#282A30] font-mono text-xs h-9 rounded-lg"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="text-[10px] text-[#9E9E9E] uppercase block font-archivo font-bold">OpenAI API Key (Optional)</label>
-              <Input
-                type="password"
-                placeholder="sk-..."
-                value={keys.openaiApiKey}
-                onChange={(e) => setKeys({ ...keys, openaiApiKey: e.target.value })}
+                placeholder="Use server key"
+                value={keys.fallback}
+                onChange={(e) => setKeys({ ...keys, fallback: e.target.value })}
                 className="bg-[#1A1C22] border-[#282A30] text-[#E2E4E9] placeholder:text-[#62666D] focus-visible:ring-1 focus-visible:ring-[#282A30] font-mono text-xs h-9 rounded-lg"
               />
             </div>

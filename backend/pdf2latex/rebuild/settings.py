@@ -2,7 +2,7 @@
 settings.py — Environment-driven settings of the AI-rebuild pipeline.
 
 Re-read on every call (like `pdf2latex.config`) so tests can monkeypatch env vars. Secrets are
-never read here: the LLM key comes from `providers.web2api_keys`, the runner token only from
+never read here: the LLM key comes from `providers.config`, the runner token only from
 TEX_RUNNER_TOKEN.
 """
 

@@ -1,4 +1,3 @@
-"use me";
 "use client";
 
 import React, { useState, useRef } from "react";
@@ -23,7 +22,8 @@ import {
   ShieldAlert,
   FileCheck
 } from "lucide-react";
-import { analyzeFile, FileAnalysisResponse, FileAnalysisUsage } from "@/lib/ai-file-analysis";
+import { analyzeFile, FileAnalysisResponse } from "@/lib/ai-file-analysis";
+import { trpc } from "@/trpc/client";
 
 interface FileAnalyzerModalProps {
   isOpen: boolean;
@@ -52,7 +52,9 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
   const [analysisResult, setAnalysisResult] = useState<FileAnalysisResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
-  const [selectedModel, setSelectedModel] = useState<string>("openai/gpt-oss-120b");
+  const [selectedModel, setSelectedModel] = useState<string>("");
+  const { data: modelCatalog } = trpc.ai.models.useQuery(undefined, { enabled: isOpen });
+  const availableModels = modelCatalog?.providers.flatMap((group) => group.models) || [];
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -95,7 +97,7 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
       const result = await analyzeFile({
         file: selectedFile,
         prompt: userPrompt.trim(),
-        model: selectedModel,
+        model: selectedModel || undefined,
         stream: true,
         onChunk: (chunkText) => {
           setStreamText((prev) => prev + chunkText);
@@ -160,13 +162,13 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-archivo font-bold tracking-tight text-[#E2E4E9] flex items-center gap-2">
-                Multimodal AI File Analyzer
+                AI File Analyzer
                 <span className="text-[10px] px-2 py-0.5 rounded bg-[#22242C] border border-[#282A30] text-[#9E9E9E] font-mono">
-                  Gemini Native
+                  AI Analysis
                 </span>
               </h2>
               <p className="text-[11px] text-[#9E9E9E]">
-                Direct file & context analysis via Gemini Files API
+                Analyze file content with your configured model
               </p>
             </div>
           </div>
@@ -271,9 +273,10 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
                   onChange={(e) => setSelectedModel(e.target.value)}
                   className="bg-[#1A1C22] border border-[#282A30] text-[#E2E4E9] text-[11px] rounded-lg px-2 py-1 focus:outline-none focus:border-[#282A30] font-mono"
                 >
-                  <option value="openai/gpt-oss-120b">GPT-120B OSS (Groq API 1)</option>
-                  <option value="openai/gpt-oss-120b-fallback-2">GPT-120B OSS (Groq API 2 Fallback)</option>
-                  <option value="openai/gpt-oss-120b-fallback-3">GPT-120B OSS (Groq API 3 Fallback)</option>
+                  <option value="">Default model</option>
+                  {availableModels.map((model) => (
+                    <option key={model.id} value={model.id}>{model.label}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -316,7 +319,7 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
                     <div className="flex items-center gap-2 text-[10px] font-mono bg-[#1A1C22] px-2 py-0.5 rounded border border-[#282A30] text-[#9E9E9E]">
                       <span>Prompt: {analysisResult.usage.promptTokens ?? 0}</span>
                       <span>•</span>
-                      <span>Response: {analysisResult.usage.candidatesTokens ?? 0}</span>
+                      <span>Response: {analysisResult.usage.completionTokens ?? 0}</span>
                       <span>•</span>
                       <span className="text-[#10B981] font-semibold">Total: {analysisResult.usage.totalTokens ?? 0}</span>
                     </div>
@@ -336,7 +339,7 @@ export const FileAnalyzerModal: React.FC<FileAnalyzerModalProps> = ({
                 {streamText || analysisResult?.analysis || (
                   <div className="flex items-center gap-2 text-[#9E9E9E] py-6 justify-center font-mono">
                     <Loader2 className="w-4 h-4 animate-spin text-[#10B981]" />
-                    <span>Uploading file to Gemini Files API & analyzing...</span>
+                    <span>Uploading and analyzing file...</span>
                   </div>
                 )}
               </div>

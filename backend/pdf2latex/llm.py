@@ -1,15 +1,6 @@
-"""
-llm.py — Page-level LLM calls through the agentic edit feature's own client.
+"""Page-level LLM calls through the shared primary/fallback router.
 
-Every call goes through providers.router.provider_router.chat with DEFAULT_MODEL,
-i.e. the strict Web2API gateway chain (WEB2API_GATEWAYS, in order, cycled up to
-LLM_CHAIN_CYCLES times). allow_fallback=True is the contract here: a page call may
-walk and cycle the whole chain, so one dead gateway never fails a page. No other
-provider (OpenRouter, Groq, NVIDIA) is ever consulted.
-
-Because the router already retries internally, `complete()` does not retry on top of
-it while the chain is active (that would nest retries 3 x attempts); the page-level
-PDF2LATEX_PAGE_RETRIES only applies to the legacy single-endpoint setup.
+The router owns retries; page-level retries are disabled while an endpoint is configured.
 """
 
 import asyncio
@@ -23,8 +14,8 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from cancellation import CancellationToken
 from providers.multimodal import image_part, text_part
-from providers.router import DEFAULT_MODEL, provider_router
-from providers.web2api_keys import gateways_configured
+from providers.router import provider_router
+from providers.config import providers_configured
 
 logger = logging.getLogger("pdf2latex.llm")
 
@@ -48,12 +39,12 @@ class LLMReply:
 
 
 def model_name() -> str:
-    return DEFAULT_MODEL
+    return provider_router.get_default_model()
 
 
 def llm_available() -> bool:
-    """True when any gateway of the chain (WEB2API_GATEWAYS, or the legacy GEMINI*/GEMINI2*) is configured."""
-    return gateways_configured()
+    """True when a model endpoint has a base URL, API key and model."""
+    return providers_configured()
 
 
 def _slots_for(n: int) -> threading.BoundedSemaphore:
@@ -89,7 +80,7 @@ def _chat(messages: List[Dict[str, Any]], max_tokens: int, token: CancellationTo
     token.check_cancelled()
     resp = provider_router.chat(
         messages=messages,
-        model=DEFAULT_MODEL,
+        model=model_name(),
         temperature=0.0,
         max_tokens=max_tokens,
         cancel_token=token,
@@ -102,7 +93,7 @@ def _chat_ex(messages: List[Dict[str, Any]], max_tokens: int, token: Cancellatio
     token.check_cancelled()
     return provider_router.chat(
         messages=messages,
-        model=DEFAULT_MODEL,
+        model=model_name(),
         temperature=0.0,
         max_tokens=max_tokens,
         cancel_token=token,
@@ -194,7 +185,7 @@ async def complete_ex(system: str, user: str, images: Sequence[bytes] = (), *, t
             if text.strip():
                 return LLMReply(text=text, images_sent=len(images) if with_images else 0,
                                 images_dropped=bool(with_images and resp.get("images_dropped")),
-                                model=str(resp.get("model_used") or DEFAULT_MODEL))
+                                model=str(resp.get("model_used") or model_name()))
             last_error = "empty response"
         except asyncio.TimeoutError:
             token.cancel("page timeout")
@@ -210,5 +201,5 @@ async def complete_ex(system: str, user: str, images: Sequence[bytes] = (), *, t
         if attempt < attempts - 1:
             await asyncio.sleep(min(20.0, 2.0 ** attempt + random.uniform(0, 1)))
     if last_error == "empty response":
-        return LLMReply(text="", images_sent=0, images_dropped=False, model=DEFAULT_MODEL)
+        return LLMReply(text="", images_sent=0, images_dropped=False, model=model_name())
     raise LLMCallFailed(last_error)

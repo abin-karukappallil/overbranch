@@ -21,6 +21,7 @@ Also provides:
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -35,36 +36,8 @@ logger = logging.getLogger("context_strategy")
 # Model Context Window Registry
 # ============================================================================
 
-# Maps model ID patterns to their context window sizes (in tokens).
-# Conservative estimates to leave room for output generation.
-MODEL_CONTEXT_WINDOWS: Dict[str, int] = {
-    # Gemini models
-    "gemini-3.7-flash": 900_000,
-    "gemini-3.5-flash": 900_000,
-    "gemini-3.5-flash-thinking": 900_000,
-    "gemini-3.5-flash-thinking-lite": 900_000,
-    "gemini-2.5-flash": 900_000,
-    "gemini-2.5-pro": 900_000,
-    "gemini-2.0-flash": 900_000,
-    "gemini-1.5-flash": 900_000,
-    "gemini-1.5-pro": 1_800_000,
-    # Groq models
-    "llama-3.1-8b-instant": 120_000,
-    "llama-3.3-70b-versatile": 120_000,
-    "llama-3.1-70b-versatile": 120_000,
-    "llama-3.1-405b": 120_000,
-    "mixtral-8x7b-32768": 30_000,
-    "gemma2-9b-it": 7_500,
-    # OpenRouter models
-    "minimax/minimax-01": 900_000,
-    "deepseek/deepseek-chat": 60_000,
-    "deepseek/deepseek-coder": 60_000,
-    "anthropic/claude-3.5-sonnet": 180_000,
-    "openai/gpt-4o": 120_000,
-    "openai/gpt-4o-mini": 120_000,
-}
-
-# Default context window when model is unknown
+# Conservative default for arbitrary OpenAI-compatible models. Deployments should
+# set LLM_CONTEXT_WINDOW to the smaller supported window of their two endpoints.
 DEFAULT_CONTEXT_WINDOW = 120_000
 
 # Reserve this fraction of the context window for output generation
@@ -75,33 +48,22 @@ WHOLE_FILE_THRESHOLD_FRACTION = 0.6
 
 
 def get_model_context_window(model: str) -> int:
-    """
-    Returns the context window size (in tokens) for a given model.
-    Uses pattern matching to handle model ID variations.
-    """
-    if not model:
+    """Return the shared input budget without guessing from vendor model names."""
+    try:
+        value = int(os.getenv("LLM_CONTEXT_WINDOW", str(DEFAULT_CONTEXT_WINDOW)))
+        return value if value > 0 else DEFAULT_CONTEXT_WINDOW
+    except ValueError:
         return DEFAULT_CONTEXT_WINDOW
 
-    clean = model.strip().lower()
 
-    # Direct match
-    if clean in MODEL_CONTEXT_WINDOWS:
-        return MODEL_CONTEXT_WINDOWS[clean]
-
-    # Pattern matching for model families
-    for pattern, window in MODEL_CONTEXT_WINDOWS.items():
-        if pattern in clean or clean.startswith(pattern.split("/")[-1]):
-            return window
-
-    # Gemini family fallback
-    if "gemini" in clean:
-        return 900_000
-
-    # Llama family fallback
-    if "llama" in clean:
-        return 120_000
-
-    return DEFAULT_CONTEXT_WINDOW
+def get_agent_max_tokens(model: str) -> int:
+    """Shared reasoning + answer budget for every authoring turn, including continuations."""
+    try:
+        configured = int(os.getenv("LLM_AGENT_MAX_TOKENS", "32768"))
+    except ValueError:
+        configured = 32768
+    # Smaller context windows must also fit the instructions and document.
+    return min(configured if configured > 0 else 32768, max(1, get_model_context_window(model) // 2))
 
 
 def get_available_input_tokens(model: str) -> int:
@@ -141,7 +103,7 @@ class ContextDecision:
     plan_sections: List[str] = field(default_factory=list)
 
     # Token allocation
-    step_max_tokens: int = 4096     # Max output tokens per LLM step
+    step_max_tokens: int = 0       # Reasoning and final output combined
     initial_context_budget: int = 0  # Max input tokens for initial context
 
 
@@ -160,8 +122,8 @@ def resolve_context_strategy(
     Determines the optimal context strategy for a given document + request.
 
     Decision logic (priority order):
-    1. Empty/tiny documents → WHOLE_FILE (always)
-    2. Creation requests → WHOLE_FILE (need full template awareness)
+    1. Empty/tiny documents → WHOLE_FILE if they fit
+    2. Creation requests → WHOLE_FILE or SUMMARY_FIRST for oversized templates
     3. Targeted edits on small docs → WHOLE_FILE
     4. Targeted edits on large docs → TARGETED (send only relevant section)
     5. Full rewrites where doc fits in context → WHOLE_FILE
@@ -179,7 +141,8 @@ def resolve_context_strategy(
     Returns:
         ContextDecision with the resolved strategy and parameters.
     """
-    available = get_available_input_tokens(model)
+    output = get_agent_max_tokens(model)
+    available = min(get_available_input_tokens(model), get_model_context_window(model) - output)
     doc_tokens = analysis.estimated_tokens
     fits = doc_tokens < int(available * WHOLE_FILE_THRESHOLD_FRACTION)
     is_targeted = scope in ("TARGETED_EDIT", "targeted_edit")
@@ -191,51 +154,34 @@ def resolve_context_strategy(
         reason="",
         model=model,
         available_tokens=available,
+        step_max_tokens=output,
         document_tokens=doc_tokens,
         fits_in_context=fits,
     )
 
-    # 1. Empty or tiny documents → always WHOLE_FILE
-    if analysis.total_lines <= 50 or not analysis.total_chars:
-        base.strategy = ContextStrategy.WHOLE_FILE
+    # Line counts alone miss large documents with long paragraphs on one line.
+    if fits and (analysis.total_lines <= 50 or not analysis.total_chars):
         base.reason = "Document is small enough to send entirely"
-        base.step_max_tokens = 8192 if is_creation else 4096
         base.initial_context_budget = available
         return base
 
-    # 2. Creation requests → WHOLE_FILE (need to see existing template)
     if is_creation:
-        base.strategy = ContextStrategy.WHOLE_FILE
-        base.reason = "Creation request — full template context needed"
-        base.step_max_tokens = 8192
-        base.initial_context_budget = available
+        if fits:
+            base.reason = "Creation request with full template context"
+            base.initial_context_budget = available
+        else:
+            base.strategy = ContextStrategy.SUMMARY_FIRST
+            base.reason = "Large template — start from the outline and read sections as needed"
+            base.initial_context_budget = min(available, 40000)
         return base
 
-    # 3. Targeted edits
     if is_targeted:
-        if fits or analysis.total_lines <= 800:
-            base.strategy = ContextStrategy.WHOLE_FILE
+        if fits:
             base.reason = "Targeted edit on document that fits in context"
-            base.step_max_tokens = 2048
             base.initial_context_budget = available
-        elif analysis.total_lines <= 3000:
-            # Medium doc, targeted edit → still WHOLE_FILE if fits, else TARGETED
-            if fits:
-                base.strategy = ContextStrategy.WHOLE_FILE
-                base.reason = "Targeted edit — document fits in model context"
-                base.step_max_tokens = 2048
-                base.initial_context_budget = available
-            else:
-                base.strategy = ContextStrategy.TARGETED
-                base.reason = "Targeted edit on large document — sending only relevant sections"
-                base.step_max_tokens = 2048
-                base.target_sections = _identify_target_sections(user_instruction, analysis)
-                base.initial_context_budget = min(available, doc_tokens // 3)
         else:
-            # Very large doc, targeted edit → always TARGETED
             base.strategy = ContextStrategy.TARGETED
-            base.reason = "Targeted edit on very large document — focused context only"
-            base.step_max_tokens = 2048
+            base.reason = "Targeted edit on large document — sending only relevant sections"
             base.target_sections = _identify_target_sections(user_instruction, analysis)
             base.initial_context_budget = min(available, 30000)
         return base
@@ -245,12 +191,10 @@ def resolve_context_strategy(
         if fits:
             base.strategy = ContextStrategy.WHOLE_FILE
             base.reason = "Full rewrite — document fits in model context window"
-            base.step_max_tokens = 4096
             base.initial_context_budget = available
         else:
             base.strategy = ContextStrategy.PLAN_EXECUTE
             base.reason = "Full rewrite on document exceeding context window — plan first, then execute"
-            base.step_max_tokens = 4096
             base.plan_sections = [s.title for s in analysis.sections]
             base.initial_context_budget = min(available, 50000)
         return base
@@ -260,12 +204,10 @@ def resolve_context_strategy(
         if fits:
             base.strategy = ContextStrategy.WHOLE_FILE
             base.reason = "Full expansion — document fits in model context"
-            base.step_max_tokens = 4096
             base.initial_context_budget = available
         else:
             base.strategy = ContextStrategy.SUMMARY_FIRST
             base.reason = "Full expansion on large document — summary + section-by-section"
-            base.step_max_tokens = 4096
             base.initial_context_budget = min(available, 40000)
         return base
 
@@ -273,12 +215,10 @@ def resolve_context_strategy(
     if fits:
         base.strategy = ContextStrategy.WHOLE_FILE
         base.reason = "Document fits in context window"
-        base.step_max_tokens = 4096
         base.initial_context_budget = available
     else:
         base.strategy = ContextStrategy.SUMMARY_FIRST
         base.reason = "Large document — using summary + targeted context"
-        base.step_max_tokens = 4096
         base.initial_context_budget = min(available, 40000)
 
     return base
@@ -295,62 +235,6 @@ def _identify_target_sections(
     from document_analyzer import _find_mentioned_sections
     mentioned = _find_mentioned_sections(user_instruction.lower(), analysis)
     return mentioned
-
-
-# ============================================================================
-# Dynamic Max-Token Allocation
-# ============================================================================
-
-# Output budget for a batched multi-chunk rewrite turn. Must stay comfortably
-# above the largest batch the prompt asks for; every mainstream model used here
-# (Gemini, Claude, GPT-4o, Llama 3.3 70B) supports at least 16K output tokens.
-FULL_REWRITE_STEP_MAX_TOKENS = 16384
-
-def compute_step_max_tokens(
-    strategy: ContextStrategy,
-    scope: str,
-    step_number: int,
-    is_creation: bool = False,
-    total_steps: int = 12,
-) -> int:
-    """
-    Computes the max output tokens for a specific agent step.
-
-    Allocates more tokens for:
-    - Creation requests (first 2 steps)
-    - Full rewrites / expansions
-    - Plan generation steps
-
-    Allocates fewer tokens for:
-    - Simple tool calls (read, grep)
-    - Targeted edits
-    - Late-stage fix-up steps
-    """
-    if is_creation and step_number <= 2:
-        return 8192
-
-    if strategy == ContextStrategy.PLAN_EXECUTE and step_number == 1:
-        return 4096  # Planning step
-
-    if scope in ("FULL_DOCUMENT_REWRITE", "FULL_DOCUMENT_EXPANSION"):
-        # The system prompt instructs the model to batch several rewrite_chunk
-        # calls into one turn. At 4096 output tokens (~16 KB of LaTeX) that was
-        # physically impossible for a multi-chunk deck, so the model either
-        # serialised to one chunk per turn or overran and fell into the
-        # truncation-recovery path — which costs a second full LLM call with the
-        # entire payload and then discards the response. Give batching enough
-        # room to actually happen.
-        return FULL_REWRITE_STEP_MAX_TOKENS
-
-    if scope == "TARGETED_EDIT":
-        # 2048 was below the size of a single Beamer frame or a short section
-        # once JSON escaping is paid for, so ordinary targeted edits tripped the
-        # truncation path: a second full LLM call to continue the JSON, and a
-        # discarded step plus a third call when that continuation also ran long.
-        # Recovering from truncation costs far more than the headroom does.
-        return 4096
-
-    return 4096
 
 
 # ============================================================================

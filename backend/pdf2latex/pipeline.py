@@ -717,7 +717,7 @@ async def run_conversion(job_id: str, pdf_bytes: bytes, project_id: str,
         use_llm = llm_available()
         report.llm_used = use_llm
         if not use_llm:
-            report.warnings.append("No LLM is configured for the AI copilot (GEMINI_WEB2API_*): every page uses the "
+            report.warnings.append("No LLM is configured for the AI copilot (LLM_BASE_URL / LLM_API_KEY / LLM_MODEL): every page uses the "
                                    "deterministic positioned layout.")
         if not has_tex:
             report.warnings.append("No pdfLaTeX on the server: the LaTeX is generated but not compiled or verified.")

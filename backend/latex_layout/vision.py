@@ -57,7 +57,8 @@ Answer with JSON only:
 Return {"issues": []} if the pages look well set. Never invent a line number."""
 
 
-def render_pages(pdf_bytes: bytes, pages: Sequence[int], dpi: int = RENDER_DPI) -> List[tuple]:
+def render_pages(pdf_bytes: bytes, pages: Sequence[int], dpi: int = RENDER_DPI,
+                 max_px: Optional[int] = None) -> List[tuple]:
     """[(page_number, png_bytes)] for the given 1-based pages."""
     import pymupdf
 
@@ -67,7 +68,11 @@ def render_pages(pdf_bytes: bytes, pages: Sequence[int], dpi: int = RENDER_DPI) 
             if not (1 <= n <= doc.page_count):
                 continue
             try:
-                pix = doc[n - 1].get_pixmap(dpi=dpi)
+                page = doc[n - 1]
+                scale = max(1, dpi) / 72
+                if max_px is not None:
+                    scale = min(scale, max(1, max_px) / max(page.rect.width, page.rect.height))
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
                 out.append((n, pix.tobytes("png")))
             except Exception as e:
                 logger.debug(f"Could not render page {n}: {e}")

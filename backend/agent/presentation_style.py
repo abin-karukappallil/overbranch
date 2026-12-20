@@ -1,26 +1,7 @@
-"""
-OverBranch Standard presentation style — the built-in DEFAULT for Beamer decks.
+"""Flexible presentation guidance plus a legacy light-style fixture.
 
-This is deliberately NOT a template from `backend/templates/`. The agent uses it
-when the user asks for a presentation WITHOUT naming a template, so a plain
-"make a ppt on X" produces a clean, modern, LIGHT deck inline (no template
-dependency). A named template (regalia, nordlight, …) is still fetched with
-`get_template_theme` and reproduced verbatim — see `template_registry.py`.
-
-Design goals (why this exists):
-  * The old default forced the Regalia template, whose title slide is cream text
-    on a dark navy banner — the "dark themed title page" users disliked.
-  * This standard is light-on-white with a slim accent sidebar and a light title
-    slide (no dark banner), high contrast, max ~6 bullets per slide.
-
-Robustness: every positioned element is single-pass safe.
-  * The sidebar is drawn by the `background` template with `[overlay]` only —
-    NOT `remember picture` — so it renders on the first pdflatex pass (the direct
-    engine path only runs a second pass for refs/cites/TOC, not for pgf's
-    remember-picture aux round-trip).
-  * The title slide uses ordinary flow inside a `minipage`, so a two-line title
-    pushes the accent rule down with it instead of colliding with it.
-Both were verified by rendering with real pdflatex before shipping.
+The fixture remains available to existing callers and rendering tests. It is
+not injected into generation prompts or required for new presentations.
 """
 
 # Preamble only (\documentclass … last \setbeamertemplate), no \begin{document}.
@@ -73,23 +54,23 @@ STANDARD_PPT_TITLE_SLIDE = r"""\begin{frame}[plain]
   \end{minipage}
 \end{frame}"""
 
-# Prose spec injected verbatim into the agent's creation message (the PPT
-# archetype hint) when NO template was named by the user.
-STANDARD_PPT_SPEC = (
-    "DOCUMENT TARGET: BEAMER PRESENTATION (SLIDES) — DEFAULT: OVERBRANCH STANDARD (light, accent sidebar)\n"
-    "- Do NOT pull a template. The user did not ask for one, so build the deck inline with the clean, "
-    "modern, LIGHT OverBranch Standard below. Never a dark title page.\n"
-    "- Use this preamble EXACTLY (it is light-on-white with a slim accent sidebar and compiles in a single pass):\n"
-    "```latex\n" + STANDARD_PPT_PREAMBLE + "\n```\n"
-    "- Title slide — light, no dark banner. Fill in the real title, subtitle, author and affiliation:\n"
-    "```latex\n" + STANDARD_PPT_TITLE_SLIDE + "\n```\n"
-    "- Structure:\n"
-    "  * Title slide ([plain]) as above.\n"
-    "  * An Outline slide (`\\begin{frame}{Outline}`) listing the key topics.\n"
-    "  * 6-12 content frames (`\\begin{frame}{Title}`): clear bullets (MAX 5-6 per slide), "
-    "`block` environments for highlights, `booktabs` tables, and `$…$`/`equation` math. Never place text outside a frame.\n"
-    "- DIAGRAMS: when a slide needs a diagram, block diagram, figure or flowchart, call `generate_diagram` "
-    "instead of hand-writing TikZ — pass a natural-language `description` (the LLM draws it, verified to compile) "
-    "or a `nodes`/`edges` spec (laid out deterministically). Either way it returns clean, compiling, slide-fitting TikZ.\n"
-    "- The accent colour is `accent` (#2A5DB0). To restyle later, the user only has to ask; then switch palette or template freely."
+# Shared by every presentation creation request; user preferences win.
+PRESENTATION_SPEC = (
+    "DOCUMENT TARGET: BEAMER PRESENTATION (SLIDES) — ADAPTIVE DESIGN\n"
+    "- Choose a fresh modern visual direction for this deck based on its topic, audience and purpose. "
+    "Vary palette, typography, title treatment and composition across new decks; do not reuse a fixed house design. "
+    "Keep a coherent visual identity within each deck, with varied slide layouts suited to the content.\n"
+    "- User preferences take priority: honour requested colours, light/dark mode, branding, layout, aspect ratio, "
+    "slide count and structure. If unspecified, use 16:9 and a content-appropriate length (typically 6-12 content slides). "
+    "An outline slide is optional; do not impose a fixed sequence or all-bullet layout.\n"
+    "- Build custom styling inline or use a suitable library theme. Fetch a template when the user explicitly requests "
+    "one by name; ordinary words such as 'basic' or 'minimalist' describe a style unless clearly used as a template name. "
+    "Preserve the named template's identity, but apply any user-requested adaptations immediately. "
+    "Copy its preamble verbatim only when exact reproduction is requested.\n"
+    "- Use readable type, strong foreground/background contrast, generous spacing and slide-fitting content. "
+    "Use supported LaTeX packages and fonts; put all slide content inside frames. "
+    "Use generate_diagram for diagrams and verify compilation and rendered layout.\n"
 )
+
+# Compatibility for callers importing the old guidance name.
+STANDARD_PPT_SPEC = PRESENTATION_SPEC

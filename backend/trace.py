@@ -106,7 +106,7 @@ class AgentTrace:
 
     def record_llm_attempt(self, attempt: Dict[str, Any]) -> None:
         """One provider attempt as reported by ProviderRouter.chat's observer."""
-        clean = {k: attempt.get(k) for k in ("provider", "model", "ok", "failure", "status_code", "key_id", "latency_ms")}
+        clean = {k: attempt.get(k) for k in ("provider", "model", "ok", "failure", "status_code", "key_id", "latency_ms", "max_tokens")}
         self.llm_attempts.append(clean)
         if attempt.get("ok"):
             self.provider = attempt.get("provider") or self.provider
@@ -114,8 +114,8 @@ class AgentTrace:
                 self.model_used = attempt["model"]
             if attempt.get("key_id") and attempt["key_id"] not in self.key_ids:
                 self.key_ids.append(attempt["key_id"])
-        if len(self.llm_attempts) > 1 and any(not a.get("ok") for a in self.llm_attempts):
-            self.fallback_used = any(a.get("ok") for a in self.llm_attempts[1:])
+            if attempt.get("is_fallback") or self.provider == "fallback":
+                self.fallback_used = True
 
     def record_tool_call(
         self,

@@ -45,7 +45,7 @@ OverBranch provides unlimited local TeX compilation without cloud queue restrict
 ## Features
 
 - **Instant TeX Compilation**: Real-time PDF compilation via `pdflatex` and `latexmk` with an instant fallback renderer.
-- **Built-in AI Copilot**: Autonomous LaTeX edits, document generation, and syntax repairs powered by Groq and custom model endpoints.
+- **Built-in AI Copilot**: Autonomous LaTeX edits, document generation, and syntax repairs powered by your configured primary and fallback model endpoints.
 - **Real-Time Collaboration**: Seamless multi-user co-authoring with live cursor presence and automatic document synchronization.
 - **PDF to LaTeX Reverse Importer**: Decompiles existing PDFs into clean, compilable LaTeX—extracting text, fonts, colors, layout structures, and figures with per-page fidelity scoring.
 - **Asset Manager**: Asset uploads and management with an inline preview modal and copyable LaTeX snippets.
@@ -73,6 +73,59 @@ The workflow fetches the organization repository's `main` branch on the VM and r
 | :--- | :--- |
 | **Web Workspace** | `http://localhost:3000` |
 | **FastAPI Engine** | `http://localhost:8000` |
+
+Configure the primary model and optional fallback in `.env`. Both endpoints use
+OpenAI-compatible chat completions. Each endpoint has its own base URL, API key,
+and model name:
+
+```dotenv
+LLM_BASE_URL="https://primary.example/v1"
+LLM_API_KEY="your-primary-key"
+LLM_MODEL="primary-model"
+
+LLM_FALLBACK_BASE_URL="https://fallback.example/v1"
+LLM_FALLBACK_API_KEY="your-fallback-key"
+LLM_FALLBACK_MODEL="fallback-model"
+```
+
+Leave all three fallback values empty to use only the primary. The agent, PDF
+conversion, and file analysis share this configuration. Each request gets up to
+five attempts with the same configured primary model before moving to
+the fallback, using its own credentials and model. Set `LLM_PRIMARY_ATTEMPTS=5`
+to control this budget, including the initial request. Retries wait 1, 2, 4, and
+8 seconds and stop immediately on cancellation. Each new call gets this budget,
+including diagram generation; cooldown cannot skip it. `LLM_CHAIN_CYCLES` defaults
+to one pass and enables additional passes when increased.
+The editor loads only the configured models from the backend. Requests always try
+the primary first, even if the client sends a previous fallback model name. These
+settings stay on the server.
+Replace previous AI settings with the six variables above; earlier variable names
+are no longer read.
+
+For long LaTeX documents, set `LLM_REASONING_EFFORT=medium` on a primary that
+supports reasoning. Set `LLM_FALLBACK_REASONING_EFFORT` independently or leave
+either setting blank to use that endpoint's default.
+
+`LLM_AGENT_MAX_TOKENS=32768` gives every authoring request the same allowance
+for reasoning and final text, including later edits and diagram generation.
+Choose a value both endpoints accept. The app reserves at least half of
+`LLM_CONTEXT_WINDOW` for input. For slower models, `LLM_ATTEMPT_WALL_CAP=1200`
+allows 20 minutes per attempt while the idle timeout still detects stalled streams.
+
+When an agent tool call reaches the output limit, the agent can request up to
+eight continuations. It assembles the complete reply locally, sending just the
+end of the draft back to the model if the draft outgrows the input window.
+Incomplete edits are retried in smaller sections before any changes are applied.
+If reasoning leaves no answer at all, the router logs `output_limit`. On small
+requests it can double the next primary attempt's allowance up to 8,192 tokens
+without reducing larger budgets or changing the fallback's allowance.
+
+After editing production `.env`, run
+`docker compose up -d --force-recreate overbranch` to reload it without rebuilding
+the image. For a backend running directly, restart the backend process.
+
+Successful collaboration heartbeats and HTTP client request logs are quiet by
+default. Set `COLLAB_DEBUG=1` and `HTTP_LOG_LEVEL=INFO` to inspect that traffic.
 
 ---
 

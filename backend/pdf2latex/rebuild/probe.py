@@ -1,7 +1,7 @@
 """
-probe.py — Does the Web2API gateway chain answer text, and does it really look at images?
+probe.py — Do the configured model endpoints answer text and inspect images?
 
-The gateways have been seen rejecting image input, and GeminiProvider then silently answers from a
+The gateways have been seen rejecting image input, and ModelProvider then silently answers from a
 text-only copy of the call (reported as `images_dropped`). The rebuild pipeline is only worth running
 when the model sees the pages, so a job asks `probe_gateway()` first: a one-word text call and a
 vision call that must read a random code off a generated PNG. The result is cached per process for

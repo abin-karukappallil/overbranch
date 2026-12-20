@@ -1,18 +1,19 @@
 """
-router.py — Provider Router: the strict Web2API gateway chain
+router.py — Provider Router: the ordered OpenAI-compatible gateway chain
 
-Every LLM request goes through the same ordered chain of self-hosted Web2API
-Gemini gateways (WEB2API_GATEWAYS, e.g. g1 → g2 → g3 → g4 → g5 → model → overmodel)
-and the WHOLE chain is cycled up to LLM_CHAIN_CYCLES (12) times. No other provider
-(OpenRouter, Groq, NVIDIA) is ever consulted.
+Every LLM request uses the primary endpoint, then the optional fallback, each
+with its own base URL, API key and model. The primary gets up to
+LLM_PRIMARY_ATTEMPTS (5) attempts before failover. LLM_CHAIN_CYCLES defaults to one pass.
 
 Rules
-  - Attempts per call = gateways × cycles. Between full cycles the router backs off
+  - Attempts per pass = primary attempts + fallback endpoints. Between primary
+    attempts the router backs off 1, 2, 4, 8 seconds. Between full cycles it backs off
     1, 2, 4, 8, 15, 15… seconds (cancellation-aware).
   - A gateway that timed out or answered 5xx is skipped for LLM_GATEWAY_COOLDOWN
-    (30s) — unless every gateway is cooling, in which case all are tried.
-  - A 400 moves on to the next gateway, but no further cycle is started after the
-    pass that saw it (the same request will fail everywhere).
+    (30s) — unless every gateway is cooling, in which case all are tried. An enabled
+    primary retry budget bypasses cooldown so an earlier tool failure cannot skip it.
+  - A 400 prevents further cycles after the current configured attempts finish
+    (the same malformed request will fail everywhere).
   - Timeouts are liveness-based: the HTTP read timeout (LLM_IDLE_TIMEOUT, 120s) is
     the max silence between two streamed chunks, so a slow answer that keeps
     streaming is never cut off. One attempt is capped at LLM_ATTEMPT_WALL_CAP (300s).
@@ -35,8 +36,8 @@ from typing import Dict, Any, List, Optional, Tuple, Callable
 from .base_provider import LLMProvider, LLMProviderError
 from .errors import OUTAGE_MESSAGE, FailureKind, classify_exception
 from .multimodal import has_image_parts, strip_image_parts
-from .gemini_provider import GeminiProvider, ALLOWED_GEMINI_MODELS, ALLOWED_MODEL_IDS as GEMINI_MODEL_IDS
-from .web2api_keys import GatewaySpec, get_chain_cycles, get_gateway_specs
+from .model_provider import ModelProvider
+from .config import ProviderConfig, get_chain_cycles, get_provider_configs, get_primary_model, get_primary_attempts
 
 logger = logging.getLogger("provider_router")
 
@@ -62,7 +63,7 @@ def _log_llm_response(resp: dict, attempt: dict) -> None:
     except Exception:  # noqa: BLE001 - logging must never break a call
         pass
 
-DEFAULT_MODEL = "gemini-3.7-flash"
+DEFAULT_MODEL = get_primary_model()
 
 
 class TaskType(str, Enum):
@@ -73,10 +74,6 @@ class TaskType(str, Enum):
     NODE_EDITING = "node_editing"
     DOC_RESTRUCTURING = "doc_restructuring"
     VISION_DIFF = "vision_diff"
-
-
-# Every task runs on a gateway model; the gateways serve Gemini only.
-TASK_ROUTING_TABLE: Dict[TaskType, str] = {t: DEFAULT_MODEL for t in TaskType}
 
 
 # Pause before cycle 2, 3, 4, 5 and every later one.
@@ -192,17 +189,11 @@ def _call_with_deadline(
 
 
 def _is_configured(provider: LLMProvider, name: str, api_keys: Optional[Dict[str, str]]) -> bool:
-    """A gateway is only worth trying with a URL and a key: server-side or the user's own."""
-    if api_keys and (api_keys.get("gemini") or "").strip():
+    """Stub providers are usable; configured adapters need a complete endpoint."""
+    if not isinstance(provider, ModelProvider):
         return True
-    if hasattr(provider, "reload_keys"):
-        provider.reload_keys()
-    if not getattr(provider, "base_url", "x"):
-        return False
-    candidates = getattr(provider, "candidates", None)
-    if candidates is None:
-        return True
-    return bool(candidates)
+    key = str((api_keys or {}).get(name) or "").strip() or provider.config.api_key
+    return bool(provider.base_url and key and provider.default_model)
 
 
 def _notify(observer: Optional[Callable[[Dict[str, Any]], None]], attempt: Dict[str, Any]) -> None:
@@ -226,7 +217,7 @@ def validate_json_schema(payload: Any, required_fields: List[str]) -> Tuple[bool
 
 class ProviderRouter:
     """
-    Routes every request through the ordered Web2API gateway chain.
+    Routes every request through the primary endpoint and optional fallback.
     """
 
     def __init__(self):
@@ -247,15 +238,15 @@ class ProviderRouter:
         """(Re)builds the chain when the gateway env changed; reuses providers otherwise."""
         if self._pinned:
             return
-        specs = get_gateway_specs()
-        sig = tuple((s.name, s.base_url, s.shared_key, s.namespace) for s in specs)
+        specs = get_provider_configs()
+        sig = tuple(specs)
         if sig == self._gateway_sig:
             return
         existing = dict(self._gateways)
         built: List[Tuple[str, LLMProvider]] = []
         for spec in specs:
             prev = existing.get(spec.name)
-            if isinstance(prev, GeminiProvider) and prev.base_url == (spec.base_url or prev.base_url):
+            if isinstance(prev, ModelProvider) and prev.config == spec:
                 built.append((spec.name, prev))
             else:
                 built.append((spec.name, self._make_gateway(spec)))
@@ -265,9 +256,8 @@ class ProviderRouter:
                     else "LLM gateway chain: (none configured)")
 
     @staticmethod
-    def _make_gateway(spec: GatewaySpec) -> GeminiProvider:
-        return GeminiProvider(namespace=spec.namespace, label=spec.label or spec.name,
-                              base_url=spec.base_url, shared_key=spec.shared_key)
+    def _make_gateway(spec: ProviderConfig) -> ModelProvider:
+        return ModelProvider(spec)
 
     def set_gateway_chain(self, entries: List[Tuple[str, LLMProvider]]) -> None:
         """Pins an explicit ordered chain (tests, tooling); env changes no longer rebuild it."""
@@ -283,12 +273,6 @@ class ProviderRouter:
     def chain_active(self) -> bool:
         """True when at least one gateway is configured."""
         return bool(self.gateway_chain())
-
-    @property
-    def gemini(self) -> Optional[LLMProvider]:
-        """The first gateway (compat for callers that wanted 'the Gemini provider')."""
-        chain = self.gateway_chain()
-        return chain[0][1] if chain else None
 
     # -- cooldown ------------------------------------------------------
 
@@ -321,41 +305,18 @@ class ProviderRouter:
     # Routing
     # ------------------------------------------------------------------
 
-    def route(self, model: str) -> LLMProvider:
-        """Every model is served by the gateway chain; this is its first gateway."""
-        chain = self.gateway_chain()
-        if not chain:
-            raise LLMProviderError(OUTAGE_MESSAGE, provider="router", kind=FailureKind.UNAVAILABLE)
-        return chain[0][1]
-
-    @staticmethod
-    def gateway_model(model: Optional[str]) -> str:
-        """The gateway model for a requested name: itself when the gateways serve it, else the default."""
-        clean = (model or "").strip()
-        if clean in GEMINI_MODEL_IDS:
-            return clean
-        if clean.lower() in GEMINI_MODEL_IDS:
-            return clean.lower()
-        return DEFAULT_MODEL
-
     def get_model_for_task(self, task_type: TaskType) -> str:
         """Returns the optimal model ID for a specific task type."""
-        return TASK_ROUTING_TABLE.get(task_type, DEFAULT_MODEL)
+        return self.get_default_model()
 
     def get_default_model(self) -> str:
-        return DEFAULT_MODEL
-
-    def get_fallback_provider(self) -> LLMProvider:
-        return self.route(DEFAULT_MODEL)
-
-    def get_fallback_model(self) -> str:
-        return DEFAULT_MODEL
+        return get_primary_model()
 
     def get_fast_model(self) -> str:
-        return DEFAULT_MODEL
+        return self.get_default_model()
 
     def get_strong_model(self) -> str:
-        return DEFAULT_MODEL
+        return self.get_default_model()
 
     def get_context_window(self, model: str) -> int:
         """Returns the context window size (in tokens) for a given model.
@@ -367,10 +328,13 @@ class ProviderRouter:
             return 120_000  # Conservative default
 
     def get_available_models(self) -> Dict[str, Any]:
-        """Gateway models only."""
+        """Configured endpoint models, with the primary endpoint selected by default."""
+        default = self.get_default_model()
+        ids = list(dict.fromkeys(s.model for s in get_provider_configs() if s.configured))
+        models = [{"id": model, "label": model, "default": model == default} for model in ids]
         return {
-            "providers": [{"name": "Gemini Web2API", "models": list(ALLOWED_GEMINI_MODELS)}],
-            "default_model": DEFAULT_MODEL,
+            "providers": [{"name": "Configured models", "models": models}] if models else [],
+            "default_model": default,
         }
 
     def fallback_chain(
@@ -384,14 +348,17 @@ class ProviderRouter:
 
         ``allow_fallback`` only controls cycling (see chat): the gateways themselves are
         always the whole chain. ``needs_images`` drops a gateway whose provider cannot
-        take image parts (every Web2API gateway can)."""
-        target = self.gateway_model(model)
+        take image parts."""
+        # A selected or previously responding fallback model must never promote
+        # the backup endpoint ahead of the primary. Each endpoint owns its model.
+        available = self.gateway_chain(api_keys)
         chain: List[Tuple[str, LLMProvider, str]] = []
-        for name, provider in self.gateway_chain(api_keys):
+        for name, provider in available:
             if needs_images and not getattr(provider, "supports_images", False):
                 logger.info(f"Gateway '{name}' skipped for this call: it does not accept image input")
                 continue
-            chain.append((name, provider, target))
+            endpoint_model = getattr(provider, "default_model", self.get_default_model())
+            chain.append((name, provider, endpoint_model))
         return chain
 
     # ------------------------------------------------------------------
@@ -414,10 +381,10 @@ class ProviderRouter:
         module docstring for the cooldown / 400 / backoff rules). A user cancellation is
         raised immediately.
 
-        ``allow_fallback=False`` makes ONE pass over the chain instead of cycling it.
+        ``allow_fallback=False`` makes one pass with one attempt per endpoint.
 
         The response carries ``provider`` (the gateway name), ``model_used``, ``key_id``
-        (never a key), ``is_fallback`` (True when an earlier attempt failed) and
+        (never a key), ``is_fallback`` (True when a backup provider was used) and
         ``attempts``. ``observer`` receives one dict per attempt: provider, model, ok,
         failure, status_code, latency_ms, attempt, total, cycle, cycles, will_retry.
         """
@@ -427,12 +394,20 @@ class ProviderRouter:
         chain = self.fallback_chain(model, api_keys, allow_fallback=allow_fallback, needs_images=needs_images)
         attempts: List[Dict[str, Any]] = []
         if not chain:
-            logger.error("LLM call failed: no Web2API gateway is configured (set WEB2API_GATEWAYS + WEB2API_API_KEY)")
+            logger.error("LLM call failed: configure LLM_BASE_URL, LLM_API_KEY and LLM_MODEL in .env")
             err = LLMProviderError(OUTAGE_MESSAGE, provider="router", kind=FailureKind.UNAVAILABLE)
             setattr(err, "attempts", attempts)
             raise err
 
-        n = len(chain)
+        primary_attempts = get_primary_attempts() if allow_fallback else 1
+        primary_max_tokens = max_tokens
+        retrying_primary = primary_attempts > 1 and any(name == "primary" for name, _, _ in chain)
+        scheduled = [
+            (name, provider, target_model, retry_index)
+            for name, provider, target_model in chain
+            for retry_index in range(primary_attempts if name == "primary" else 1)
+        ]
+        n = len(scheduled)
         cycles = get_chain_cycles() if allow_fallback else 1
         total = n * cycles
         attempt_no = 0
@@ -448,27 +423,34 @@ class ProviderRouter:
 
             now = self._clock()
             cooling = {name for name, _, _ in chain if self._is_cooling(name, now)}
-            skip = cooling if len(cooling) < n else set()
+            skip = cooling if len(cooling) < len(chain) else set()
+            if retrying_primary:
+                # Every call (including auxiliary diagram calls) receives its full
+                # primary retry budget, even after a previous request failed.
+                skip = set()
             pass_saw_bad_request = False
-            pass_names = [i for i, (name, _, _) in enumerate(chain) if name not in skip]
+            pass_names = [i for i, (name, _, _, _) in enumerate(scheduled) if name not in skip]
 
             for idx in pass_names:
-                name, provider, target_model = chain[idx]
+                name, provider, target_model, retry_index = scheduled[idx]
+                if retry_index:
+                    self._wait(CYCLE_BACKOFF_SECONDS[min(retry_index - 1, len(CYCLE_BACKOFF_SECONDS) - 1)], cancel_token)
                 if cancel_token is not None and cancel_token.is_cancelled():
                     raise LLMOperationCancelled("LLM call cancelled.")
                 attempt_no += 1
                 t0 = time.time()
+                token_limit = primary_max_tokens if name == "primary" else max_tokens
                 provider_messages = messages
                 if needs_images and not getattr(provider, "supports_images", False):
                     provider_messages = strip_image_parts(messages)
                 attempt_token = _AttemptToken(cancel_token)
                 try:
                     resp = _call_with_deadline(
-                        lambda p=provider, pm=provider_messages, tm=target_model, tok=attempt_token: p.chat(
+                        lambda p=provider, pm=provider_messages, tm=target_model, tok=attempt_token, limit=token_limit: p.chat(
                             messages=pm,
                             model=tm,
                             temperature=temperature,
-                            max_tokens=max_tokens,
+                            max_tokens=limit,
                             api_keys=api_keys,
                             cancel_token=tok,
                         ),
@@ -485,7 +467,12 @@ class ProviderRouter:
                     status = getattr(err, "status_code", None)
                     if kind == FailureKind.CANCELLED:
                         raise
-                    if kind == FailureKind.BAD_REQUEST:
+                    if kind == FailureKind.OUTPUT_LIMIT and name == "primary":
+                        # Reasoning may consume the whole completion. Use only the
+                        # existing retries and keep the fallback's budget independent.
+                        if primary_max_tokens < 8192:
+                            primary_max_tokens = min(8192, primary_max_tokens * 2)
+                    elif kind == FailureKind.BAD_REQUEST:
                         pass_saw_bad_request = True
                     elif kind in (FailureKind.TIMEOUT, FailureKind.UNAVAILABLE, FailureKind.UNKNOWN) or (
                             isinstance(status, int) and status >= 500):
@@ -495,7 +482,7 @@ class ProviderRouter:
                     will_retry = later_in_pass or (cycle < cycles - 1 and not pass_saw_bad_request)
                     attempt = {
                         "provider": name, "model": target_model, "ok": False, "failure": kind.value,
-                        "status_code": status,
+                        "status_code": status, "max_tokens": token_limit,
                         "latency_ms": round((time.time() - t0) * 1000, 1),
                         "attempt": attempt_no, "total": total, "cycle": cycle + 1, "cycles": cycles,
                         "will_retry": will_retry,
@@ -514,11 +501,12 @@ class ProviderRouter:
                 resp["provider"] = name
                 resp.setdefault("model_used", target_model)
                 resp.setdefault("key_id", None)
-                resp["is_fallback"] = attempt_no > 1
+                resp["is_fallback"] = name == "fallback" or any(a["provider"] != name for a in attempts)
                 attempt = {
                     "provider": name, "model": resp.get("model_used") or target_model, "ok": True,
                     "key_id": resp.get("key_id"), "latency_ms": round((time.time() - t0) * 1000, 1),
-                    "usage": resp.get("usage") or {},
+                    "usage": resp.get("usage") or {}, "max_tokens": token_limit,
+                    "is_fallback": resp["is_fallback"],
                     "attempt": attempt_no, "total": total, "cycle": cycle + 1, "cycles": cycles,
                     "will_retry": False,
                 }
@@ -620,22 +608,6 @@ class ProviderRouter:
 
 # Singleton instance
 provider_router = ProviderRouter()
-
-
-def get_fallback_provider() -> LLMProvider:
-    return provider_router.get_fallback_provider()
-
-
-def get_fallback_model() -> str:
-    return provider_router.get_fallback_model()
-
-
-def get_fast_model() -> str:
-    return provider_router.get_fast_model()
-
-
-def get_strong_model() -> str:
-    return provider_router.get_strong_model()
 
 
 def reset_image_support() -> None:

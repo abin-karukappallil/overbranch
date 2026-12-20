@@ -1,31 +1,18 @@
-"""
-file_analyzer.py — AI File Analysis Module for OverBranch
-
-Supports direct FILE + USER PROMPT -> LLM analysis.
-Every call goes through providers.router.provider_router.chat, i.e. the strict
-Web2API gateway chain (WEB2API_GATEWAYS, in order, cycled LLM_CHAIN_CYCLES times).
-No other provider (Groq, NVIDIA, FreeLLM, OpenRouter) is ever called from here.
-"""
+"""File analysis through the shared primary/fallback model router."""
 
 import os
 import re
-import time
 import json
-import uuid
 import shutil
 import tempfile
 import logging
 import mimetypes
 import threading
 import queue
-from abc import ABC, abstractmethod
 from typing import Dict, Any, Generator, Optional, List
 from fastapi import APIRouter, Request, UploadFile, File, Form, HTTPException, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from dotenv import load_dotenv
-
-load_dotenv(override=True)
 
 logger = logging.getLogger("file_analyzer")
 logger.setLevel(logging.INFO)
@@ -132,43 +119,10 @@ class AnalysisResult(BaseModel):
     mimeType: str
     analysis: str
     usage: Dict[str, Any] = Field(default_factory=dict)
-    provider: str = "gpt-120b"
+    provider: str = "primary"
 
 
-class BaseFileAnalysisProvider(ABC):
-    @abstractmethod
-    def get_provider_name(self) -> str:
-        pass
-
-    @abstractmethod
-    def analyze_file(
-        self,
-        file_path: str,
-        filename: str,
-        mime_type: str,
-        prompt: str,
-        model_name: Optional[str] = None
-    ) -> AnalysisResult:
-        pass
-
-    @abstractmethod
-    def analyze_file_stream(
-        self,
-        file_path: str,
-        filename: str,
-        mime_type: str,
-        prompt: str,
-        model_name: Optional[str] = None
-    ) -> Generator[str, None, None]:
-        pass
-
-
-# ─── File analysis provider (Web2API gateway chain) ─────────────────────────────
-
-class GPT120BFileAnalysisProvider(BaseFileAnalysisProvider):
-    def get_provider_name(self) -> str:
-        return "gpt-120b"
-
+class FileAnalysisProvider:
     def _build_messages(self, file_path: str, filename: str, mime_type: str, prompt: str) -> List[Dict[str, str]]:
         file_text = self._extract_file_content(file_path, filename, mime_type)
         full_system_prompt = (
@@ -188,16 +142,16 @@ class GPT120BFileAnalysisProvider(BaseFileAnalysisProvider):
     @staticmethod
     def _chat(messages: List[Dict[str, str]], model_name: Optional[str]) -> Dict[str, Any]:
         """One analysis round trip through the gateway chain (which retries and cycles itself)."""
-        from providers.router import DEFAULT_MODEL, provider_router
+        from providers.router import provider_router
         return provider_router.chat(
             messages=messages,
-            model=model_name or DEFAULT_MODEL,
+            model=model_name or provider_router.get_default_model(),
             temperature=0.2,
             max_tokens=2048,
         )
 
     def _extract_file_content(self, file_path: str, filename: str, mime_type: str) -> str:
-        """Inbuilt text and document content extractor for GPT-120B OSS file analysis."""
+        """Inbuilt text and document content extractor for file analysis."""
         ext = os.path.splitext(filename)[1].lower()
 
         def clean_text(t: str) -> str:
@@ -280,10 +234,10 @@ class GPT120BFileAnalysisProvider(BaseFileAnalysisProvider):
             analysis=resp.get("content") or "No output generated.",
             usage={
                 "promptTokens": usage.get("prompt_tokens", 0),
-                "candidatesTokens": usage.get("completion_tokens", 0),
+                "completionTokens": usage.get("completion_tokens", 0),
                 "totalTokens": usage.get("total_tokens", 0)
             },
-            provider=f"gateway ({resp.get('provider') or 'web2api'})"
+            provider=resp.get("provider") or "primary"
         )
 
     def analyze_file_stream(
@@ -334,22 +288,7 @@ class GPT120BFileAnalysisProvider(BaseFileAnalysisProvider):
         yield sse({"done": True, "filename": filename, "mimeType": mime_type})
 
 
-# ─── Provider Registry ────────────────────────────────────────────────────────
-
-class FileAnalysisRegistry:
-    def __init__(self):
-        self._providers: Dict[str, BaseFileAnalysisProvider] = {}
-        gpt120b_provider = GPT120BFileAnalysisProvider()
-
-        self.register_provider("gpt-120b", gpt120b_provider)
-        self.register_provider("openai/gpt-oss-120b", gpt120b_provider)
-        self.register_provider("groq", gpt120b_provider)
-
-    def register_provider(self, name: str, provider: BaseFileAnalysisProvider):
-        self._providers[name.lower()] = provider
-
-    def get_provider(self, name: str = "gpt-120b") -> BaseFileAnalysisProvider:
-        return self._providers.get("gpt-120b")
+analysis_provider = FileAnalysisProvider()
 
 from fastapi import Depends
 from auth import get_current_user_or_guest
@@ -365,7 +304,6 @@ async def analyze_file_endpoint(
     request: Request,
     file: UploadFile = File(..., description="Uploaded original file"),
     prompt: str = Form(..., description="User prompt describing analysis instructions"),
-    provider: Optional[str] = Form("gpt-120b", description="LLM provider (default: gpt-120b)"),
     model: Optional[str] = Form(None, description="Specific model override"),
     stream: Optional[bool] = Form(False, description="Stream output via SSE"),
     auth_info: Dict[str, Any] = Depends(get_current_user_or_guest),
@@ -374,7 +312,7 @@ async def analyze_file_endpoint(
     POST /api/ai/analyze-file
     Accepts multipart/form-data with original file and user prompt.
     Requires an active Better Auth session or verified guest identity.
-    Processes the file through the Web2API gateway chain (providers.router.provider_router).
+    Processes the file through the shared model router (providers.router.provider_router).
     """
     if not prompt or not prompt.strip():
         raise HTTPException(
@@ -406,8 +344,6 @@ async def analyze_file_endpoint(
 
         detected_mime = detect_mime_type(safe_name, file.content_type or "", temp_file_path)
         logger.info(f"Processing uploaded file: '{safe_name}' ({detected_mime}, {file_size} bytes)")
-
-        analysis_provider = registry.get_provider(provider or "gpt-120b")
 
         if stream:
             generator = analysis_provider.analyze_file_stream(

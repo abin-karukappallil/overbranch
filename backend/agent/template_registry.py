@@ -99,7 +99,7 @@ def list_available_themes(category: Optional[str] = None) -> List[Dict[str, Any]
             description = meta.get("description", f"LaTeX template for {cat.upper()}: {item.name}")
             declared_cat = meta.get("category", cat.upper())
 
-            is_default = (cat == "ppt" and ("regalia" in theme_id or "regalia" in theme_name.lower()))
+            is_default = False  # Presentation design is chosen per request.
             results.append({
                 "id": theme_id,
                 "name": theme_name,
@@ -171,8 +171,11 @@ def get_template_theme(
             "available_categories": available_cats,
         }
 
-    # If no theme specified or theme_name == "list", return catalog
-    if not theme_name or theme_name.lower() in ("list", "all", "help", ""):
+    # Generic PPT recommendations expose choices instead of silently forcing Regalia.
+    theme_key = (theme_name or "").lower().strip()
+    if theme_key in ("list", "all", "help", "") or (
+        target_cat == "ppt" and theme_key in ("default", "standard", "recommended")
+    ):
         catalog = list_available_themes(target_cat)
         return {
             "success": True,
@@ -197,12 +200,6 @@ def get_template_theme(
             meta_map[cdir] = {}
 
     matched_dir: Optional[Path] = None
-
-    # 0. Check for "default": for PPT, Regalia is the designated default template
-    if theme_lower in ("default", "standard", "recommended", "regalia"):
-        regalia_dir = next((p for p in candidate_dirs if "regalia" in p.name.lower()), None)
-        if regalia_dir:
-            matched_dir = regalia_dir
 
     # 1. Exact or ID match
     if not matched_dir:

@@ -6,8 +6,8 @@ page boundaries: a figure sized too wide pushes the following paragraph onto a n
 borderless table overflows ``\\linewidth``, alignment sometimes disagrees with the PDF, and nothing
 promotes an overflowing block to a float. The output grows longer than the source.
 
-This pass renders each PDF page carrying at least one figure or table as a PNG, asks Gemini (via
-the project's web2api gateway, same wrapper as ``polish.py``) for a strict JSON correction of each
+This pass renders each PDF page carrying at least one figure or table as a PNG, asks the configured model (via
+the shared client, same wrapper as ``polish.py``) for a strict JSON correction of each
 block's ``width_frac``, ``align``, ``float_spec`` and reading-order ``anchor``, and applies the
 result only when a fresh compile verifies it: no new compile error, the compiled page count does
 not grow, and the coverage/style gates do not regress. Otherwise every mutation is reverted.
@@ -40,7 +40,7 @@ MAX_WIDTH = 1.0
 
 
 # ---------------------------------------------------------------------------
-# Verdict shape (what Gemini returns, per block)
+# Verdict shape (what the model returns, per block)
 # ---------------------------------------------------------------------------
 
 @dataclass
@@ -220,7 +220,7 @@ def _para_text(p) -> str:
 
 def _neighbour_ids(blocks: List, idx: int) -> List[int]:
     """The two blocks either side of ``blocks[idx]`` on the same page, as id ints.
-    Pagemarks and notes are skipped so the anchor is a block Gemini actually sees."""
+    Pagemarks and notes are skipped so the anchor is a block the model actually sees."""
     page = blocks[idx].page
     before: List[int] = []
     i = idx - 1

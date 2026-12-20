@@ -283,12 +283,24 @@ def build_targeted_context(workspace: "ShadowWorkspace", instruction: str) -> Tu
 
     def add_lines(a: int, b: int, header: str) -> None:
         a, b = max(1, a), min(total, b)
+        uncovered = [(a, b)] if a <= b else []
         for s, e in sent:
-            if a >= s and b <= e:
-                return
-        sent.append((a, b))
-        parts.append(f"\n--- {header} (lines {a}-{b}) ---")
-        parts.append(workspace.read_lines(a, b))
+            remaining = []
+            for lo, hi in uncovered:
+                if e < lo or s > hi:
+                    remaining.append((lo, hi))
+                else:
+                    if lo < s:
+                        remaining.append((lo, s - 1))
+                    if hi > e:
+                        remaining.append((e + 1, hi))
+            uncovered = remaining
+        # Overlapping targets and neighbouring text hits share source lines.
+        # Keep every requested line, but serialize it only once.
+        for lo, hi in uncovered:
+            sent.append((lo, hi))
+            parts.append(f"\n--- {header} (lines {lo}-{hi}) ---")
+            parts.append(workspace.read_lines(lo, hi))
 
     if matched:
         info["levels"].append(1)

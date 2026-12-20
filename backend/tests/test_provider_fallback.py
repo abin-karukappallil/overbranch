@@ -1,12 +1,6 @@
-"""
-Strict Web2API gateway chain.
+"""Primary/fallback inference, cancellation, deadlines, and shared caller contracts.
 
-Every request tries the gateways in WEB2API_GATEWAYS order, cycles the whole chain
-LLM_CHAIN_CYCLES times, and never touches OpenRouter / Groq / NVIDIA. Exhaustion is
-reported as "Model outage — please retry." and nothing else.
-
-No external network: gateways are stubs, or tiny local HTTP servers for the
-liveness (idle stream) tests.
+No external services: endpoints are stubs or local HTTP streaming servers.
 """
 
 import json
@@ -17,34 +11,40 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+from conftest import result_event, run_agent
+
 from cancellation import CancellationToken, LLMOperationCancelled
 from providers.base_provider import LLMProvider, LLMProviderError
 from providers.errors import OUTAGE_MESSAGE, FailureKind, classify, classify_exception, outage_retrying
 from providers.router import CYCLE_BACKOFF_SECONDS, DEFAULT_MODEL, ProviderRouter
 
-GATEWAY_URLS = [
-    "https://g1.overbranch.app/v1",
-    "https://g2.overbranch.app/v1",
-    "https://g3.overbranch.app/v1",
-    "https://g4.overbranch.app/v1",
-    "https://g5.overbranch.app/v1",
-    "https://model.overbranch.app/v1",
-    "https://overmodel.abinthomas.dev/v1",
-]
+PRIMARY_URL = "https://primary.example/v1"
+FALLBACK_URL = "https://fallback.example/v1"
+# A larger pinned test chain exercises retry/cooldown accounting independently
+# of the two deployment endpoints.
 NAMES = ["G1", "G2", "G3", "G4", "G5", "MODEL", "OVERMODEL"]
 
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
-    for var in (
-        "WEB2API_GATEWAYS", "WEB2API_API_KEY", "WEB2API_API_KEYS", "LLM_CHAIN_CYCLES",
-        "GEMINI_WEB2API_BASE_URL", "GEMINI_WEB2API_API_KEY", "GEMINI2_WEB2API_BASE_URL",
-        "GEMINI2_WEB2API_API_KEY", "LLM_ATTEMPT_WALL_CAP", "LLM_GATEWAY_COOLDOWN", "LLM_IDLE_TIMEOUT",
-    ):
+    for prefix in ("LLM", "LLM_FALLBACK"):
+        for suffix in ("BASE_URL", "API_KEY", "MODEL", "REASONING_EFFORT"):
+            monkeypatch.delenv(f"{prefix}_{suffix}", raising=False)
+    for var in ("LLM_ATTEMPT_WALL_CAP", "LLM_GATEWAY_COOLDOWN", "LLM_IDLE_TIMEOUT"):
         monkeypatch.delenv(var, raising=False)
-    for i in range(1, 6):
-        for ns in ("GEMINI", "GEMINI2"):
-            monkeypatch.delenv(f"{ns}_WEB2API_API_KEY_{i}", raising=False)
+    # Stress the existing optional cycle behavior; deployment default is one.
+    monkeypatch.setenv("LLM_CHAIN_CYCLES", "12")
+    monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", "1")
+
+
+def configure(monkeypatch, primary=PRIMARY_URL, fallback=FALLBACK_URL):
+    for prefix, url, key, model in (
+        ("LLM", primary, "primary-key", "primary-model"),
+        ("LLM_FALLBACK", fallback, "fallback-key", "fallback-model"),
+    ):
+        monkeypatch.setenv(f"{prefix}_BASE_URL", url)
+        monkeypatch.setenv(f"{prefix}_API_KEY", key)
+        monkeypatch.setenv(f"{prefix}_MODEL", model)
 
 
 def err(status: Optional[int], msg: str = "boom", kind: Optional[FailureKind] = None) -> LLMProviderError:
@@ -112,50 +112,269 @@ def all_down(status: int = 503) -> Dict[str, List[Any]]:
     return {n: [err(status)] for n in NAMES}
 
 
+@pytest.fixture
+def primary_retries(monkeypatch):
+    monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", "5")
+    monkeypatch.setenv("LLM_CHAIN_CYCLES", "1")
+
+    def build(outcomes=None):
+        h = make(outcomes, names=["primary", "fallback"])
+        for provider in h.gateways:
+            provider.default_model = provider.name + "-model"
+        return h
+
+    return build
+
+
+@pytest.mark.parametrize("failure", [err(503), err(504, "timed out"),
+                                    err(None, "Model returned an empty response.")])
+def test_five_primary_attempts_precede_fallback(primary_retries, failure):
+    seen = []
+
+    def fail(gateway, messages, model):
+        seen.append((messages, model))
+        raise failure
+
+    h = primary_retries({"primary": [fail]})
+    observer = []
+    messages = [{"role": "user", "content": "Create a diagram"}]
+    response = h.chat(messages=messages, observer=observer.append)
+    assert h.log == ["primary"] * 5 + ["fallback"]
+    assert seen == [(messages, "primary-model")] * 5
+    assert response["provider"] == "fallback" and response["model_used"] == "fallback-model"
+    assert response["is_fallback"] is True
+    assert sum(h.sleeps) == pytest.approx(1 + 2 + 4 + 8)
+    assert [attempt["attempt"] for attempt in observer] == list(range(1, 7))
+    assert {attempt["total"] for attempt in observer} == {6}
+    assert [attempt["will_retry"] for attempt in observer] == [True] * 5 + [False]
+
+
+@pytest.mark.parametrize("successful_attempt", [1, 3, 5])
+def test_successful_primary_retry_stops_without_using_fallback(primary_retries, successful_attempt):
+    h = primary_retries({"primary": [err(503)] * (successful_attempt - 1) + [None]})
+    response = h.chat()
+    assert h.log == ["primary"] * successful_attempt
+    assert response["provider"] == "primary" and response["is_fallback"] is False
+    assert h.gateways[1].calls == 0
+
+
+def test_new_requests_keep_full_retry_budget_despite_previous_failures(primary_retries):
+    h = primary_retries({"primary": [err(503)], "fallback": [err(503)]})
+    for _ in range(2):
+        h.log.clear()
+        with pytest.raises(LLMProviderError) as caught:
+            h.chat()
+        assert h.log == ["primary"] * 5 + ["fallback"]
+        assert len(caught.value.attempts) == 6
+        assert caught.value.attempts[-1]["will_retry"] is False
+
+
+def test_cancellation_during_primary_retry_stops_before_next_request(primary_retries):
+    h = primary_retries({"primary": [err(503)]})
+    token = CancellationToken("primary-retry")
+    h.router._sleep = lambda seconds: token.cancel("user stop")
+    with pytest.raises(LLMOperationCancelled):
+        h.chat(cancel_token=token)
+    assert h.log == ["primary"]
+
+
+def test_diagram_generation_uses_primary_retry_budget(primary_retries, monkeypatch):
+    from agent import diagram_tools
+    from providers.router import provider_router
+
+    tikz = r"\begin{tikzpicture}\node {Climate};\end{tikzpicture}"
+    h = primary_retries({"primary": [err(503)] * 4 + [
+        lambda gateway, messages, model: {"content": tikz, "model_used": model},
+    ]})
+    monkeypatch.setattr(provider_router, "chat", h.router.chat)
+    monkeypatch.setattr(diagram_tools, "_verify_tikz", lambda latex: (True, []))
+    result = diagram_tools.build_diagram_llm("Climate system", "block", "horizontal", None)
+    assert result["verified"] is True
+    assert "tikzpicture" in result["latex"]
+    assert h.log == ["primary"] * 5
+
+
+@pytest.mark.parametrize("value,expected", [(None, 5), ("invalid", 5), ("3", 3), ("0", 1)])
+def test_primary_retry_configuration(monkeypatch, value, expected):
+    from providers.config import get_primary_attempts
+
+    if value is None:
+        monkeypatch.delenv("LLM_PRIMARY_ATTEMPTS")
+    else:
+        monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", value)
+    assert get_primary_attempts() == expected
+
+
 # --- configuration ------------------------------------------------------------
 
-def test_chain_is_built_from_web2api_gateways_in_order(monkeypatch):
-    monkeypatch.setenv("WEB2API_GATEWAYS", ",".join(GATEWAY_URLS))
-    monkeypatch.setenv("WEB2API_API_KEY", "shared-key")
+def test_endpoints_keep_urls_keys_and_models_paired(monkeypatch):
+    configure(monkeypatch)
     router = ProviderRouter()
-    chain = router.fallback_chain("gemini-3.7-flash")
-    assert [n for n, _, _ in chain] == NAMES
-    assert [p.base_url for _, p, _ in chain] == GATEWAY_URLS
-    # one provider instance per gateway, all on the shared key
-    assert len({id(p) for _, p, _ in chain}) == 7
-    assert all([k["key"] for k in p.candidates] == ["shared-key"] for _, p, _ in chain)
+    chain = router.fallback_chain(router.get_default_model())
+    assert [(name, p.base_url, p.config.api_key, model) for name, p, model in chain] == [
+        ("primary", PRIMARY_URL, "primary-key", "primary-model"),
+        ("fallback", FALLBACK_URL, "fallback-key", "fallback-model"),
+    ]
+    assert router.get_fast_model() == router.get_strong_model() == "primary-model"
 
 
-def test_gateways_without_the_shared_key_are_not_in_the_chain(monkeypatch):
-    monkeypatch.setenv("WEB2API_GATEWAYS", ",".join(GATEWAY_URLS))
-    assert ProviderRouter().fallback_chain("gemini-3.7-flash") == []
+@pytest.mark.parametrize("field", ["BASE_URL", "API_KEY", "MODEL"])
+def test_incomplete_fallback_is_disabled(monkeypatch, field):
+    configure(monkeypatch)
+    monkeypatch.setenv(f"LLM_FALLBACK_{field}", " ")
+    assert [name for name, _, _ in ProviderRouter().fallback_chain("")] == ["primary"]
 
 
-def test_legacy_gemini_vars_still_build_a_chain(monkeypatch):
-    monkeypatch.setenv("GEMINI_WEB2API_BASE_URL", "https://one.example/v1")
-    monkeypatch.setenv("GEMINI_WEB2API_API_KEY", "k1")
-    monkeypatch.setenv("GEMINI2_WEB2API_BASE_URL", "https://two.example/v1")
-    monkeypatch.setenv("GEMINI2_WEB2API_API_KEY", "k2")
-    chain = ProviderRouter().fallback_chain("gemini-3.7-flash")
-    assert [n for n, _, _ in chain] == ["GEMINI", "GEMINI2"]
-    assert [p.base_url for _, p, _ in chain] == ["https://one.example/v1", "https://two.example/v1"]
+def test_fallback_only_works_when_primary_is_unavailable(monkeypatch):
+    configure(monkeypatch)
+    monkeypatch.delenv("LLM_API_KEY")
+    router = ProviderRouter()
+    assert router.get_default_model() == "fallback-model"
+    assert [name for name, _, _ in router.fallback_chain("")] == ["fallback"]
 
 
-def test_available_models_are_gateway_models_only(monkeypatch):
-    models = ProviderRouter().get_available_models()
-    assert [p["name"] for p in models["providers"]] == ["Gemini Web2API"]
-    ids = [m["id"] for m in models["providers"][0]["models"]]
-    assert ids and all(i.startswith("gemini-") for i in ids)
-    assert models["default_model"] == DEFAULT_MODEL
+def test_unconfigured_catalog_is_empty_and_request_reports_outage():
+    router = ProviderRouter()
+    assert router.get_available_models() == {"providers": [], "default_model": ""}
+    with pytest.raises(LLMProviderError, match=OUTAGE_MESSAGE):
+        router.chat([{"role": "user", "content": "hi"}], "")
 
 
-def test_every_model_name_routes_to_the_chain_with_a_gateway_model():
-    h = make()
-    for requested in ("llama-3.1-8b-instant", "minimax/minimax-m3", "openai/gpt-oss-120b", "auto:smart", ""):
-        chain = h.router.fallback_chain(requested)
-        assert [n for n, _, _ in chain] == NAMES
-        assert {m for _, _, m in chain} == {DEFAULT_MODEL}
-    assert {m for _, _, m in h.router.fallback_chain("gemini-3.5-flash")} == {"gemini-3.5-flash"}
+def test_catalog_lists_only_configured_models(monkeypatch):
+    configure(monkeypatch)
+    data = ProviderRouter().get_available_models()
+    assert data["default_model"] == "primary-model"
+    assert data["providers"] == [{"name": "Configured models", "models": [
+        {"id": "primary-model", "label": "primary-model", "default": True},
+        {"id": "fallback-model", "label": "fallback-model", "default": False},
+    ]}]
+
+
+def test_duplicate_model_ids_are_listed_once_but_keep_both_endpoints(monkeypatch):
+    configure(monkeypatch)
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "primary-model")
+    router = ProviderRouter()
+    assert len(router.get_available_models()["providers"][0]["models"]) == 1
+    assert len(router.fallback_chain("primary-model")) == 2
+
+
+def test_stale_model_selections_use_configured_endpoint_models(monkeypatch):
+    configure(monkeypatch)
+    router = ProviderRouter()
+    for requested in ("", "old-vendor/model", "auto:smart", "primary-model"):
+        assert [model for _, _, model in router.fallback_chain(requested)] == ["primary-model", "fallback-model"]
+
+
+def test_fallback_model_selection_does_not_bypass_primary(monkeypatch):
+    configure(monkeypatch)
+    assert [(name, model) for name, _, model in ProviderRouter().fallback_chain("fallback-model")] == [
+        ("primary", "primary-model"), ("fallback", "fallback-model"),
+    ]
+
+
+@pytest.mark.parametrize("field,value", [("BASE_URL", "https://changed.example/v1"),
+                                          ("API_KEY", "new-key"), ("MODEL", "new-model")])
+def test_endpoint_changes_rebuild_the_provider(monkeypatch, field, value):
+    configure(monkeypatch)
+    router = ProviderRouter()
+    first = router.fallback_chain("")[0][1]
+    monkeypatch.setenv(f"LLM_{field}", value)
+    second = router.fallback_chain("")[0][1]
+    assert second is not first
+    assert router.fallback_chain("")[1][1].config.api_key == "fallback-key"
+
+
+@pytest.mark.parametrize("overrides,expected_keys", [
+    (None, ("primary-key", "fallback-key")),
+    ({"primary": "user-primary"}, ("user-primary", "fallback-key")),
+    ({"fallback": "user-fallback"}, ("primary-key", "user-fallback")),
+])
+@pytest.mark.parametrize("requested_model", ["primary-model", "fallback-model"])
+def test_sdk_requests_use_each_endpoints_own_credentials_and_model(monkeypatch, overrides, expected_keys, requested_model):
+    from types import SimpleNamespace
+    from providers.model_provider import ModelProvider
+
+    configure(monkeypatch)
+    requests = []
+
+    def client_for_key(provider, key, base_url=None):
+        def create(**kwargs):
+            requests.append((base_url, key, kwargs["model"]))
+            if base_url == PRIMARY_URL:
+                raise LLMProviderError("down", status_code=503)
+            return iter([SimpleNamespace(choices=[SimpleNamespace(
+                delta=SimpleNamespace(content="ok"), finish_reason="stop",
+            )])])
+        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+
+    monkeypatch.setattr(ModelProvider, "_get_client_for_key", client_for_key)
+    router = ProviderRouter()
+    response = router.chat([{"role": "user", "content": "hi"}], requested_model,
+                           api_keys=overrides, allow_fallback=False)
+    assert requests == [
+        (PRIMARY_URL, expected_keys[0], "primary-model"),
+        (FALLBACK_URL, expected_keys[1], "fallback-model"),
+    ]
+    assert response["model_used"] == "fallback-model" and response["is_fallback"]
+
+
+def test_default_is_one_pass_and_invalid_cycles_use_default(monkeypatch):
+    from providers.config import get_chain_cycles
+    monkeypatch.delenv("LLM_CHAIN_CYCLES")
+    assert get_chain_cycles() == 1
+    monkeypatch.setenv("LLM_CHAIN_CYCLES", "invalid")
+    assert get_chain_cycles() == 1
+
+
+@pytest.mark.parametrize("value,expected", [("32000", 32000), ("invalid", 120000),
+                                           ("0", 120000), ("-1", 120000)])
+def test_context_budget_is_configurable_for_arbitrary_models(monkeypatch, value, expected):
+    from context_strategy import get_available_input_tokens, get_model_context_window
+
+    monkeypatch.setenv("LLM_CONTEXT_WINDOW", value)
+    assert get_model_context_window("any-model-name") == expected
+    assert get_available_input_tokens("any-model-name") == int(expected * 0.75)
+
+
+@pytest.mark.parametrize("path,status,visible", [
+    ("/api/collab/presence", 200, False),
+    ("/api/collab/presence?project_id=test", 204, False),
+    ("/api/collab/presence", 401, True),
+    ("/api/collab/presence", 403, True),
+    ("/api/collab/presence", 500, True),
+    ("/api/agent/run", 200, True),
+])
+def test_presence_logging_keeps_failures_and_other_requests(monkeypatch, path, status, visible):
+    import logging
+    from logging_config import PresenceAccessFilter
+
+    monkeypatch.setenv("COLLAB_DEBUG", "0")
+    record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0,
+                               '%s - "%s %s HTTP/%s" %d',
+                               ("127.0.0.1", "POST", path, "1.1", status), None)
+    assert PresenceAccessFilter().filter(record) is visible
+    monkeypatch.setenv("COLLAB_DEBUG", "1")
+    assert PresenceAccessFilter().filter(record) is True
+
+
+@pytest.mark.parametrize("configured,show_info", [("WARNING", False), ("INFO", True)])
+def test_http_logging_can_be_enabled_without_hiding_warnings(monkeypatch, caplog, configured, show_info):
+    import logging
+    from logging_config import configure_logging
+
+    clients = [logging.getLogger(name) for name in ("httpx", "httpx2", "httpcore")]
+    previous = [client.level for client in clients]
+    monkeypatch.setenv("HTTP_LOG_LEVEL", configured)
+    try:
+        configure_logging()
+        for client in clients:
+            client.info("Routine HTTP request")
+            client.warning("HTTP request failed")
+        assert sum(record.message == "Routine HTTP request" for record in caplog.records) == (3 if show_info else 0)
+        assert sum(record.message == "HTTP request failed" for record in caplog.records) == 3
+    finally:
+        for client, level in zip(clients, previous):
+            client.setLevel(level)
 
 
 # --- order, cycles, backoff ----------------------------------------------------
@@ -263,28 +482,6 @@ def test_final_failed_attempt_is_not_marked_will_retry():
         h.chat(observer=seen.append)
     assert [a["will_retry"] for a in seen[:-1]] == [True] * 83
     assert seen[-1]["will_retry"] is False
-
-
-# --- no other provider, ever ---------------------------------------------------
-
-def test_openrouter_groq_nvidia_are_never_called(monkeypatch):
-    import requests
-
-    def forbidden(*a, **kw):
-        raise AssertionError(f"a non-gateway provider was called: {a[:1]}")
-
-    monkeypatch.setattr(requests, "post", forbidden)
-    monkeypatch.setattr(requests.Session, "request", forbidden)
-    monkeypatch.setenv("OPENROUTER_API_KEY_1", "sk-or-1")
-    monkeypatch.setenv("GROQ_API_KEY", "gsk-1")
-    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-1")
-    monkeypatch.setenv("LLM_FALLBACK_CHAIN", "openrouter:minimax/minimax-m3,nvidia:z-ai/glm-5.3")
-    h = make(all_down(503))
-    with pytest.raises(LLMProviderError) as ei:
-        h.chat(model="minimax/minimax-m3")
-    assert {a["provider"] for a in ei.value.attempts} == set(NAMES)
-    assert not hasattr(h.router, "openrouter") and not hasattr(h.router, "groq") and not hasattr(h.router, "nvidia")
-    assert {n for n, _, _ in h.router.fallback_chain("llama-3.1-8b-instant")} == set(NAMES)
 
 
 def test_chat_json_and_fast_tier_use_the_same_chain():
@@ -472,6 +669,7 @@ class _GatewayServer:
     def __init__(self, behaviour: str):
         self.behaviour = behaviour
         self.requests = 0
+        self.payloads = []
         self.stop = threading.Event()
         outer = self
 
@@ -482,7 +680,7 @@ class _GatewayServer:
             def do_POST(self):
                 outer.requests += 1
                 length = int(self.headers.get("Content-Length") or 0)
-                self.rfile.read(length)
+                outer.payloads.append(json.loads(self.rfile.read(length)))
                 if outer.behaviour == "503":
                     self.send_response(503)
                     self.send_header("Content-Type", "application/json")
@@ -493,14 +691,32 @@ class _GatewayServer:
                 self.send_header("Content-Type", "text/event-stream")
                 self.end_headers()
 
-                def chunk(text, finish=None):
+                def chunk(text, finish=None, reasoning=None):
+                    delta = {"content": text} if text else {}
+                    if reasoning:
+                        delta["reasoning"] = reasoning
                     payload = {"id": "c", "object": "chat.completion.chunk", "created": 0,
-                               "model": "gemini-3.7-flash",
-                               "choices": [{"index": 0, "delta": {"content": text} if text else {},
+                               "model": "test-model",
+                               "choices": [{"index": 0, "delta": delta,
                                             "finish_reason": finish}]}
                     self.wfile.write(f"data: {json.dumps(payload)}\n\n".encode())
                     self.wfile.flush()
 
+                if outer.behaviour == "empty":
+                    chunk("", "stop")
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    return
+                if outer.behaviour in ("limited", "recovers"):
+                    chunk("", reasoning="private-placeholder")
+                    if outer.behaviour == "limited" or outer.requests == 1:
+                        chunk("", "length")
+                        limit = outer.payloads[-1]["max_tokens"]
+                        usage = {"prompt_tokens": 304, "completion_tokens": limit, "total_tokens": limit + 304,
+                                 "completion_tokens_details": {"reasoning_tokens": limit}}
+                        stats = {"choices": [], "usage": usage, "model": "test-model",
+                                 "id": "c", "object": "chat.completion.chunk", "created": 0}
+                        self.wfile.write(f"data: {json.dumps(stats)}\n\ndata: [DONE]\n\n".encode())
+                        return
                 if outer.behaviour == "stall":
                     chunk("par")
                     outer.stop.wait(10)  # then silence: an idle stream
@@ -541,10 +757,58 @@ def servers():
         s.close()
 
 
+def test_reasoning_only_limit_recovers_on_same_primary(monkeypatch, servers, caplog):
+    from trace import AgentTrace
+
+    primary, fallback = servers("recovers"), servers("ok")
+    configure(monkeypatch, primary.url, fallback.url)
+    monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", "5")
+    monkeypatch.setenv("LLM_REASONING_EFFORT", "none")
+    router = ProviderRouter()
+    router._sleep = lambda _: None
+    trace = AgentTrace()
+    reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model",
+                        max_tokens=2400, observer=trace.record_llm_attempt)
+    assert reply["content"] == "ok" and not trace.fallback_used
+    assert [body["max_tokens"] for body in primary.payloads] == [2400, 4800]
+    assert all(body["reasoning_effort"] == "none" for body in primary.payloads)
+    assert fallback.requests == 0
+    assert trace.llm_attempts[0]["failure"] == "output_limit"
+    assert trace.llm_attempts[0]["status_code"] == 200
+    assert "reasoning_tokens=2400" in caplog.text
+    assert "private-placeholder" not in caplog.text
+
+
+def test_retry_limit_and_effort_stay_local_to_primary(monkeypatch, servers):
+    primary, fallback = servers("limited"), servers("ok")
+    configure(monkeypatch, primary.url, fallback.url)
+    monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", "5")
+    monkeypatch.setenv("LLM_FALLBACK_REASONING_EFFORT", "low")
+    router = ProviderRouter()
+    router._sleep = lambda _: None
+    reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model", max_tokens=2400)
+    assert [body["max_tokens"] for body in primary.payloads] == [2400, 4800, 8192, 8192, 8192]
+    assert all("reasoning_effort" not in body for body in primary.payloads)
+    assert reply["is_fallback"] and fallback.requests == 1
+    assert fallback.payloads[0]["max_tokens"] == 2400
+    assert fallback.payloads[0]["reasoning_effort"] == "low"
+
+
+def test_empty_stream_without_length_does_not_increase_budget(monkeypatch, servers):
+    primary, fallback = servers("empty"), servers("ok")
+    configure(monkeypatch, primary.url, fallback.url)
+    monkeypatch.setenv("LLM_PRIMARY_ATTEMPTS", "2")
+    router = ProviderRouter()
+    router._sleep = lambda _: None
+    reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model", max_tokens=2400)
+    assert [body["max_tokens"] for body in primary.payloads] == [2400, 2400]
+    assert reply["attempts"][0]["failure"] == "unavailable"
+    assert reply["is_fallback"]
+
+
 def test_an_idle_stream_fails_over_to_the_next_gateway(monkeypatch, servers):
     stalled, healthy = servers("stall"), servers("ok")
-    monkeypatch.setenv("WEB2API_GATEWAYS", f"{stalled.url},{healthy.url}")
-    monkeypatch.setenv("WEB2API_API_KEY", "k")
+    configure(monkeypatch, stalled.url, healthy.url)
     monkeypatch.setenv("LLM_IDLE_TIMEOUT", "1")
     router = ProviderRouter()
     import openai  # noqa: F401 — the SDK's first import is slow; keep it out of the timing below
@@ -560,8 +824,7 @@ def test_an_idle_stream_fails_over_to_the_next_gateway(monkeypatch, servers):
 
 def test_a_slow_but_streaming_answer_is_not_cut_off(monkeypatch, servers):
     slow, healthy = servers("slow"), servers("ok")
-    monkeypatch.setenv("WEB2API_GATEWAYS", f"{slow.url},{healthy.url}")
-    monkeypatch.setenv("WEB2API_API_KEY", "k")
+    configure(monkeypatch, slow.url, healthy.url)
     monkeypatch.setenv("LLM_IDLE_TIMEOUT", "1")  # whole answer takes ~1.5s+, each gap is 0.3s
     router = ProviderRouter()
     resp = router.chat([{"role": "user", "content": "hi"}], DEFAULT_MODEL)
@@ -572,8 +835,7 @@ def test_a_slow_but_streaming_answer_is_not_cut_off(monkeypatch, servers):
 
 def test_http_5xx_from_a_real_gateway_falls_over_and_cools_down(monkeypatch, servers):
     down, healthy = servers("503"), servers("ok")
-    monkeypatch.setenv("WEB2API_GATEWAYS", f"{down.url},{healthy.url}")
-    monkeypatch.setenv("WEB2API_API_KEY", "k")
+    configure(monkeypatch, down.url, healthy.url)
     router = ProviderRouter()
     assert router.chat([{"role": "user", "content": "hi"}], DEFAULT_MODEL)["content"] == "ok"
     assert down.requests == 1
@@ -615,16 +877,18 @@ def test_pdf2latex_uses_the_full_chain(monkeypatch):
     res = _chat([{"role": "user", "content": "test"}], max_tokens=1000, token=CancellationToken("test"))
     assert res == "latex body"
     assert captured_kwargs.get("allow_fallback") is True
-    assert captured_kwargs.get("model") == DEFAULT_MODEL
+    assert captured_kwargs.get("model") == provider_router.get_default_model()
 
 
 def test_pdf2latex_llm_available_follows_the_gateway_config(monkeypatch):
     from pdf2latex.llm import llm_available
 
     assert llm_available() is False
-    monkeypatch.setenv("WEB2API_GATEWAYS", GATEWAY_URLS[0])
-    assert llm_available() is False  # URL but no key
-    monkeypatch.setenv("WEB2API_API_KEY", "k")
+    monkeypatch.setenv("LLM_BASE_URL", PRIMARY_URL)
+    assert llm_available() is False  # URL alone is incomplete
+    monkeypatch.setenv("LLM_API_KEY", "k")
+    assert llm_available() is False  # Model is also required
+    monkeypatch.setenv("LLM_MODEL", "primary-model")
     assert llm_available() is True
 
 
@@ -634,8 +898,7 @@ def test_pdf2latex_does_not_nest_retries_on_top_of_the_chain(monkeypatch):
     from pdf2latex import llm
     from providers.router import provider_router
 
-    monkeypatch.setenv("WEB2API_GATEWAYS", GATEWAY_URLS[0])
-    monkeypatch.setenv("WEB2API_API_KEY", "k")
+    configure(monkeypatch)
     calls = {"n": 0}
 
     def failing(messages, max_tokens, token):
@@ -663,13 +926,13 @@ def test_file_analyzer_streams_through_the_chain_and_keeps_its_sse_shape(monkeyp
     monkeypatch.setattr(provider_router, "chat", fake_chat)
     f = tmp_path / "a.txt"
     f.write_text("hello")
-    provider = file_analyzer.GPT120BFileAnalysisProvider()
+    provider = file_analyzer.FileAnalysisProvider()
     events = [e for e in provider.analyze_file_stream(str(f), "a.txt", "text/plain", "what is this?")
               if e.startswith("data: ")]
     payloads = [json.loads(e[6:]) for e in events]
     assert [p.get("chunk") for p in payloads[:-1]] == ["x" * 400, "x" * 400, "x" * 100]
     assert payloads[-1] == {"done": True, "filename": "a.txt", "mimeType": "text/plain"}
-    assert seen["model"] == DEFAULT_MODEL
+    assert seen["model"] == provider_router.get_default_model()
 
     result = provider.analyze_file(str(f), "a.txt", "text/plain", "what is this?")
     assert result.analysis == "x" * 900 and result.usage["promptTokens"] == 3
@@ -686,7 +949,7 @@ def test_file_analyzer_reports_only_the_outage_message(monkeypatch, tmp_path):
     monkeypatch.setattr(provider_router, "chat", boom)
     f = tmp_path / "a.txt"
     f.write_text("hello")
-    provider = file_analyzer.GPT120BFileAnalysisProvider()
+    provider = file_analyzer.FileAnalysisProvider()
     events = [json.loads(e[6:]) for e in provider.analyze_file_stream(str(f), "a.txt", "text/plain", "q")
               if e.startswith("data: ")]
     assert events == [{"error": True, "detail": OUTAGE_MESSAGE}]
@@ -695,14 +958,27 @@ def test_file_analyzer_reports_only_the_outage_message(monkeypatch, tmp_path):
     assert ei.value.detail == OUTAGE_MESSAGE
 
 
-def test_file_analyzer_has_no_direct_http_to_other_providers():
-    import inspect
-
+def test_file_analysis_upload_uses_shared_router(monkeypatch):
+    import asyncio
+    import io
     import file_analyzer
+    from fastapi import Request, UploadFile
+    from providers.router import provider_router
 
-    src = inspect.getsource(file_analyzer)
-    for needle in ("api.groq.com", "integrate.api.nvidia.com", "FREELLM", "requests.post"):
-        assert needle not in src.replace("FreeLLM, OpenRouter", "")
+    seen = []
+
+    def fake_chat(messages, model, **kwargs):
+        seen.append((messages, model))
+        return {"content": "Document summary", "provider": "fallback"}
+
+    monkeypatch.setattr(provider_router, "chat", fake_chat)
+    result = asyncio.run(file_analyzer.analyze_file_endpoint(
+        request=Request({"type": "http"}),
+        file=UploadFile(filename="notes.txt", file=io.BytesIO(b"Research notes")),
+        prompt="Summarize these notes", model=None, stream=False, auth_info={},
+    ))
+    assert result.analysis == "Document summary" and result.provider == "fallback"
+    assert "Research notes" in seen[0][0][1]["content"]
 
 
 def test_agent_failure_wording_is_the_outage_message():
@@ -711,3 +987,40 @@ def test_agent_failure_wording_is_the_outage_message():
     for e in (err(429), err(504, "timed out"), err(400), err(None, "weird"), RuntimeError("x")):
         e.attempts = [{"provider": "G1", "failure": "timeout"}]
         assert _friendly_llm_error(e) == OUTAGE_MESSAGE
+
+
+# --- responding model attribution in chat -------------------------------------
+
+CHAT_DOC = "\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nOriginal text.\n\\end{document}\n"
+
+
+@pytest.mark.parametrize("mode", ["ask", "edit"])
+def test_chat_reports_actual_fallback_model(mode, scripted_llm, stub_compiler, monkeypatch):
+    replies = [{"done": True, "explanation": "Here is my reply."}]
+    if mode == "edit":
+        replies.insert(0, {"thought": "edit", "tool_call": {"name": "replace_text", "arguments": {
+            "old_str": "Original text.", "new_str": "Updated text.",
+        }}})
+    llm = scripted_llm(replies)
+
+    def chat(*args, observer=None, **kwargs):
+        response = llm(*args, **kwargs)
+        response.update(model_used="fallback-actual-model", provider="fallback", is_fallback=True)
+        if observer:
+            observer({"provider": "primary", "model": "requested-model", "ok": False})
+            observer({"provider": "fallback", "model": "fallback-actual-model", "ok": True})
+        return response
+
+    from providers.router import provider_router
+    monkeypatch.setattr(provider_router, "chat", chat)
+    data = result_event(run_agent("In the Intro section, change Original text to Updated text.", CHAT_DOC,
+                                  mode=mode, model="requested-model"))
+    assert data["model_used"] == "fallback-actual-model"
+    assert data["is_fallback"] is True
+    assert data["has_changes"] is (mode == "edit")
+
+
+def test_chat_does_not_attribute_an_outage_to_the_requested_model(scripted_llm, stub_compiler):
+    scripted_llm([LLMProviderError("Model outage", status_code=503)])
+    data = result_event(run_agent("Explain this document.", CHAT_DOC, mode="ask", model="requested-model"))
+    assert data["model_used"] is None

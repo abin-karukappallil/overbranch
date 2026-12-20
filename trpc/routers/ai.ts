@@ -19,20 +19,6 @@ export interface ProviderGroup {
   models: ModelOption[];
 }
 
-// Gateway models only: every request goes through the Web2API gateway chain.
-const DEFAULT_PROVIDER_GROUPS: ProviderGroup[] = [
-  {
-    name: "Gemini Web2API",
-    models: [
-      { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash", default: true },
-      { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", default: false },
-      { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", default: false },
-      { id: "gemini-3.5-flash-thinking", label: "Gemini 3.5 Flash Thinking", default: false },
-      { id: "gemini-3.5-flash-thinking-lite", label: "Gemini 3.5 Flash Thinking Lite", default: false },
-    ],
-  },
-];
-
 export const aiRouter = router({
   models: protectedProcedure.query(async () => {
     try {
@@ -45,13 +31,13 @@ export const aiRouter = router({
           ? data
           : Array.isArray(data?.providers)
           ? data.providers
-          : DEFAULT_PROVIDER_GROUPS;
+          : [];
 
         const defaultModel: string =
-          data?.default_model || "gemini-3.7-flash";
+          data?.default_model || providers.flatMap((group) => group.models).find((model) => model.default)?.id || "";
 
         return {
-          providers: providers.length > 0 ? providers : DEFAULT_PROVIDER_GROUPS,
+          providers,
           defaultModel,
         };
       }
@@ -60,8 +46,8 @@ export const aiRouter = router({
     }
 
     return {
-      providers: DEFAULT_PROVIDER_GROUPS,
-      defaultModel: "gemini-3.7-flash",
+      providers: [] as ProviderGroup[],
+      defaultModel: "",
     };
   }),
 
@@ -72,7 +58,6 @@ export const aiRouter = router({
         fileBase64: z.string(),
         mimeType: z.string().optional(),
         prompt: z.string().min(1),
-        provider: z.string().optional(),
         model: z.string().optional(),
       })
     )
@@ -83,7 +68,6 @@ export const aiRouter = router({
         const formData = new FormData();
         formData.append('file', blob, input.filename);
         formData.append('prompt', input.prompt);
-        if (input.provider) formData.append('provider', input.provider);
         if (input.model) formData.append('model', input.model);
         formData.append('stream', 'false');
 

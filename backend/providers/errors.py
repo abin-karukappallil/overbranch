@@ -3,8 +3,8 @@ errors.py — Failure classification shared by every LLM provider.
 
 A provider failure is only worth retrying elsewhere when the *provider* was the
 problem: a rate limit, an exhausted quota, a timeout, an outage, a model that is
-not being served. A malformed request fails the same way on every provider, and
-a user cancellation must stop everything, so neither of those falls back.
+not being served. A malformed request prevents additional retry cycles after the
+current pass, and a user cancellation stops everything immediately.
 """
 
 from __future__ import annotations
@@ -32,31 +32,11 @@ class FailureKind(str, Enum):
     TIMEOUT = "timeout"
     UNAVAILABLE = "unavailable"
     MODEL_UNAVAILABLE = "model_unavailable"
+    OUTPUT_LIMIT = "output_limit"
     BAD_REQUEST = "bad_request"
     CANCELLED = "cancelled"
     UNKNOWN = "unknown"
 
-
-# Kinds that justify moving on to the next provider in the chain.
-FALLBACK_KINDS = frozenset({
-    FailureKind.RATE_LIMIT,
-    FailureKind.QUOTA,
-    FailureKind.AUTH,
-    FailureKind.TIMEOUT,
-    FailureKind.UNAVAILABLE,
-    FailureKind.MODEL_UNAVAILABLE,
-    FailureKind.UNKNOWN,
-})
-
-# Kinds that justify trying the next key of the same provider.
-KEY_ROTATION_KINDS = frozenset({
-    FailureKind.RATE_LIMIT,
-    FailureKind.QUOTA,
-    FailureKind.AUTH,
-    FailureKind.TIMEOUT,
-    FailureKind.UNAVAILABLE,
-    FailureKind.UNKNOWN,
-})
 
 _HTTP_STATUS_RE = re.compile(r"\bHTTP\s*([1-5][0-9]{2})\b")
 _RETRY_AFTER_RE = re.compile(r"retry[- _]after[\"':\s]*([0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)

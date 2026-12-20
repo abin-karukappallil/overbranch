@@ -20,6 +20,8 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple, Set, TYPE_CHECKING
 
+from context_strategy import get_agent_max_tokens
+
 if TYPE_CHECKING:  # pragma: no cover
     from .shadow_workspace import ShadowWorkspace
 
@@ -350,7 +352,8 @@ def build_diagram_llm(description: str, kind: str, direction: str, title: Option
         prompt = _diagram_prompt(description, kind, direction, prev_tikz, errors)
         try:
             resp = provider_router.chat([{"role": "user", "content": prompt}], model=DEFAULT_MODEL,
-                                        temperature=0.2, max_tokens=2400, cancel_token=cancel_token)
+                                        temperature=0.2, max_tokens=get_agent_max_tokens(DEFAULT_MODEL),
+                                        cancel_token=cancel_token)
         except LLMProviderError as e:
             return {"error": f"LLM diagram generation failed: {e}", "_llm_unavailable": True}
         tikz = _extract_tikz(resp.get("content", ""))

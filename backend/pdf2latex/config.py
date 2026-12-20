@@ -2,7 +2,7 @@
 config.py — Environment-driven settings for the PDF → LaTeX pipeline.
 
 Only non-LLM settings live here. The LLM client, base URL, keys and model are the
-ones the agentic edit feature uses (providers.router / GEMINI_WEB2API_*).
+ones the agentic edit feature uses (providers.router / LLM_*).
 """
 
 import os
@@ -93,7 +93,7 @@ def get_settings() -> Pdf2LatexSettings:
         # Editable mode: whether the per-block text-only LLM polish pass runs at all. With it off
         # (or no LLM configured) the deterministic build is still the full product.
         editable_polish=_env_bool("PDF2LATEX_EDITABLE_POLISH", True),
-        # Editable mode: the vision layout pass that asks Gemini (web2api) to correct the size,
+        # Editable mode: the vision layout pass that asks the configured model to correct the size,
         # alignment, float choice and reading-order anchor of each figure and table from the
         # rendered PDF page image. Off disables the pass entirely; the deterministic build is
         # still the full product.

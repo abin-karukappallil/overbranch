@@ -91,7 +91,7 @@ export function ModelSelector({
       const match = group.models.find((m) => m.id === activeModelName);
       if (match) return match.label;
     }
-    return activeModelName;
+    return activeModelName || "Default model";
   }, [activeModelName, availableModels]);
 
   // Filter models by search query

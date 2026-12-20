@@ -5,7 +5,7 @@ Replaces the RAG-based agent loop with a tool-calling loop that operates
 on a ShadowWorkspace. The agent reads the file, locates targets via grep,
 makes node-addressed edits through a robust target locator, and verifies via shadow compilation.
 
-Uses the existing ProviderRouter (Gemini, Groq, OpenRouter) for LLM calls.
+Uses the shared ProviderRouter for all LLM calls.
 Streams SSE events for the frontend AgentReasoningWindow.
 """
 
@@ -31,7 +31,7 @@ from providers.multimodal import image_part, text_part
 from trace import trace_manager, AgentTrace
 from document_analyzer import analyze_document, generate_compact_summary, generate_preservation_map, build_task_state
 from context_strategy import (
-    resolve_context_strategy, build_initial_context, compute_step_max_tokens,
+    resolve_context_strategy, build_initial_context,
     ContextStrategy, ContextDecision, extract_error_context,
 )
 from latex_error_fixer import parse_compilation_errors, auto_heal_latex_code, format_compilation_fix_prompt
@@ -41,14 +41,7 @@ from .tools import TOOL_DEFINITIONS, EDIT_TOOLS, canonical_tool_name, execute_to
 from .context_builder import SMALL_DOC_LINES, ContextLedger, build_targeted_context
 from .diff_generator import compute_final_diff, compute_edit_items
 from .image_refs import available_images, new_unresolved_refs, reconcile_image_refs
-from .presentation_style import STANDARD_PPT_SPEC
-
-# PPT template/theme names the user may ask for by name. When one appears in a
-# creation prompt, the deck is built from that template (reproduced exactly)
-# instead of the built-in OverBranch Standard.
-PPT_THEME_NAMES = (
-    "regalia", "nordlight", "prism", "minimalist", "basic", "sorbonne", "uwm",
-)
+from .presentation_style import PRESENTATION_SPEC
 
 logger = logging.getLogger("agent.agent_loop")
 
@@ -297,6 +290,15 @@ MAX_VISUAL_REPAIRS = int(os.getenv("AGENT_VISUAL_REPAIR_ROUNDS", "1") or 1)
 _IMAGES_GONE_NOTE = "[The image(s) shown with this step are no longer attached; call the tool again to look.]"
 
 
+def _labeled_image_parts(images: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep page/figure identities adjacent to their images, including batched tools."""
+    parts: List[Dict[str, Any]] = []
+    for im in images:
+        parts.append(text_part(str(im.get("label") or "Tool image")))
+        parts.append(image_part(im["data"], im.get("mime") or "image/png"))
+    return parts
+
+
 def _without_images(message: Dict[str, Any]) -> Dict[str, Any]:
     content = message.get("content")
     if not isinstance(content, list):
@@ -304,6 +306,35 @@ def _without_images(message: Dict[str, Any]) -> Dict[str, Any]:
     had_image = any(isinstance(p, dict) and p.get("type") == "image_url" for p in content)
     text = _content_text(content)
     return {**message, "content": f"{text}\n\n{_IMAGES_GONE_NOTE}" if had_image else text}
+
+# Diagram LaTeX has to reach the next turn intact, including in batched results.
+# File and template reads need enough space to show a usable block of source.
+_SOURCE_TOOLS = {"read_file_range", "get_block", "get_template_theme"}
+
+
+def _tool_observation(name: str, result: dict, *, batch: bool) -> str:
+    text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if name == "generate_diagram" and result.get("latex"):
+        return text
+    if name in _SOURCE_TOOLS:
+        limit = 32000
+    elif batch:
+        limit = _BATCH_RESULT_CHAR_LIMITS.get(name, 150)
+    else:
+        limit = _RESULT_CHAR_LIMITS.get(name, 4000)
+    if name == "view_rendered_pages" and len(text) > limit:
+        # Never cut a diagnostic in the middle of its source/JSON escape, or lose
+        # image-delivery and scan-coverage metadata at the end of the observation.
+        compact = dict(result)
+        issues = list(result.get("issues") or [])
+        compact["issues"] = issues
+        while issues and len(text) > limit:
+            issues.pop()
+            compact["issues_omitted_from_prompt"] = len(result.get("issues") or []) - len(issues)
+            text = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+        return text
+    return text if len(text) <= limit else text[:limit] + "\n... (truncated)"
+
 
 # Tool results worth more room than the default when they are fed back to the model.
 _RESULT_CHAR_LIMITS = {"view_rendered_pages": 7000, "list_attachment_figures": 6000}
@@ -741,17 +772,13 @@ CRITICAL RULES & DOMAIN GUIDELINES (FROM OVERBRANCH PROMPT BUILDER):
    - When asked to CREATE, GENERATE, BUILD, WRITE, DRAFT, or CONVERT a document (e.g. Presentation/Beamer from a paper, Seminar Report/Thesis from a PDF, Research Paper/IEEE, Resume/CV):
    - If the user attached a PDF or document, carefully read through its key sections (Abstract, Introduction, Architecture, Methodology, Experiments, Conclusion) using the attached preview or `read_attached_document`.
    - Map the attached document's core ideas into the target format:
-     * For BEAMER PRESENTATIONS (e.g. converting a paper/PDF to slides): Generate 8-12 informative slides covering Background/Motivation, Problem Statement, System Architecture, Core Methodology, Key Algorithms/Formulations, Experimental Evaluation (with LaTeX tables of numbers from the paper), Discussion, and Conclusion.
+     * For BEAMER PRESENTATIONS: adapt the narrative to the user's purpose and requested structure; use only source-supported findings and numbers.
      * For SEMINAR REPORTS / THESES: Generate multi-chapter report (`\\documentclass{{report}}`) synthesizing the paper's theory, mathematics, and experiments into comprehensive chapters.
-   - For BEAMER PRESENTATIONS (PPT / SLIDES):
-     * DEFAULT = OVERBRANCH STANDARD (no template): build the deck inline with the built-in OverBranch Standard — a clean, modern, LIGHT theme (white background, dark text, a slim accent sidebar, and a LIGHT title slide — NEVER a dark title banner). Do NOT pull a template by default; the exact preamble and title slide are supplied in the creation instructions below.
-     * USE A TEMPLATE ONLY WHEN THE USER ASKS for one by name (e.g. "use the nordlight template", "regalia", "the prism theme"). Then call `get_template_theme(category="ppt", theme_name="<name>")` and reproduce its preamble, colours and fonts EXACTLY — copy them verbatim, never substitute.
-     * Never leave slides as bare unstyled Madrid default; either the OverBranch Standard (default) or the template the user named.
-     * Generate 6-12 content slides (`\\begin{{frame}}{{Title}}`) with clear bullet points (max 5-6 bullets/slide), structured blocks, tables, and equations.
-   - For MULTI-CHAPTER REPORTS: Use `\\documentclass[11pt,a4paper,oneside]{{report}}`, standard geometry, setspace, amsmath, graphicx, booktabs, hyperref. Include Title, Abstract, Table of Contents, and 4-6 rich chapters with mathematical formulas, algorithms, tables, and bibliography.
+   - For BEAMER PRESENTATIONS (PPT / SLIDES): choose a fresh modern design suited to the topic and audience, with consistent styling and varied content-appropriate layouts. No fixed palette, title treatment, theme, or slide sequence is required. User preferences override defaults, including slide count, structure, branding and light/dark styling. Fetch explicitly named templates and adapt them to any accompanying user requests; otherwise custom inline styling or a suitable library theme is allowed.
+   - For MULTI-CHAPTER REPORTS: Use `\\documentclass[11pt,a4paper,oneside]{{report}}`, standard geometry, setspace, amsmath, graphicx, booktabs, hyperref. Include Title, Abstract, Table of Contents, and the requested chapters (default 4-6) with mathematical formulas, algorithms, tables, and bibliography.
    - For RESEARCH PAPERS / ARTICLES: Use `\\documentclass[conference]{{IEEEtran}}` or `\\documentclass[11pt,twocolumn]{{article}}`, abstract, keywords, numbered sections (Intro, Related Work, Methodology, Results, Conclusion), and references.
    - For RESUMES / CVs: Clean single- or two-page layout with Contact, Education, Technical Skills, Experience, and Projects.
-   - If the file is empty or contains a default template, replace the entire buffer with the complete, newly created document using `replace_text`.
+   - For an empty file or default template, use `replace_text` to write a compilable document. Large documents can be built in batches.
    - ALWAYS run `compile_latex` after creating the document to ensure zero compilation errors.
 
 7. BEAMER COLOR CONTRAST & VISIBILITY (INVISIBLE TITLE / TEXT FIX):
@@ -759,18 +786,14 @@ CRITICAL RULES & DOMAIN GUIDELINES (FROM OVERBRANCH PROMPT BUILDER):
    - This is a direct FOREGROUND VS BACKGROUND COLOR CONTRAST BUG.
    - If the title banner has a dark background (e.g. `bg=darknavy` or Madrid default dark box), the title text MUST be explicitly set to white: `\\setbeamercolor{{title}}{{bg=..., fg=white}}` or `\\setbeamercolor*{{title}}{{bg=..., fg=white}}`.
    - If `\\title{{\\color{{black}}{{...}}}}` or `\\title{{\\color{{pdfprimary}}{{...}}}}` has an embedded dark color macro, it causes black text on dark background -> change it to `\\color{{white}}` or remove the embedded color and configure `\\setbeamercolor{{title}}{{fg=white}}`.
-   - Ensure `\\setbeamercolor{{frametitle}}{{bg=..., fg=white}}` for slide headers.
+   - Match slide header foreground to its background: light text on dark backgrounds, dark text on light backgrounds.
    - NEVER simply rephrase the wording when asked to fix invisible titles/headings — FIX THE PREAMBLE COLOR DEFINITIONS (`\\setbeamercolor` or `\\color`).
 
 8. TEMPLATES, THEMES & REDESIGNING (USING `get_template_theme`):
-   - DEFAULT: there is NO default template. A new presentation uses the built-in OverBranch Standard (clean, light) unless the user names a template. Templates are a library the user opts into, not the default.
-   - WHEN A TEMPLATE IS CHOSEN, USE IT EXACTLY: reproduce the template's preamble verbatim — its `\\definecolor`s, fonts (`\\setbeamerfont`), colours (`\\setbeamercolor`) and templates (`\\setbeamertemplate`) — do not approximate or substitute. Keep its exact look on the first pass; only change it if the user then asks.
-   - MANDATORY TOOL CALL ON DESIGN OR TEMPLATE CHANGE:
-     If the user asks to CHANGE DESIGN, CHANGE TEMPLATE, SWITCH THEME, REDESIGN, RESTYLE, or to use a specific template:
-     * YOU MUST MAKE A TOOL CALL TO `get_template_theme(category="ppt", theme_name=...)` to fetch that template from the library, and apply it without hesitation.
-     * Available PPT themes include: 'regalia' (navy/gold formal), 'nordlight' (dark modern teal/orange), 'prism' (vibrant geometric), 'minimalist' (Focus clean), 'basic' (custom Madrid), 'sorbonne', 'uwm'.
-     * If the user asks to change template without naming one, call `get_template_theme(category="ppt", theme_name="list")` to see available themes, then fetch the chosen one with `extract_section="preamble"`.
-     * Then use `get_block('preamble')` to read the document's preamble and `replace_text` to swap in the template's EXACT styling while PRESERVING all of the user's slide contents, formulas, equations, and text!
+   - No fixed presentation design. Follow the user's design and structure preferences on creation and subsequent edits.
+   - Fetch a library template when explicitly requested by name. Keep its identity while applying requested customisations; reproduce it verbatim only if exact reproduction is requested.
+   - A general redesign can use custom inline styling or a suitable library theme; template lookup is optional. Inspect relevant existing styling before editing.
+   - For a visual-only restyle, preserve the user's content. When restructuring is requested, reorder, split or combine frames as needed while preserving substantive content unless removal is requested. Keep unrelated content and styling unchanged on targeted edits.
 
 9. SURGICAL MINIMAL EDITS & COMPLETE ENVIRONMENT PRESERVATION (CRITICAL INTEGRITY RULES):
    - RETURN MINIMAL EDITS: Emit surgical, minimal edits targeting only the lines that need to change. Do NOT rewrite entire files or large enclosing blocks when only modifying a few lines. In a FULL DOCUMENT REWRITE or EXPANSION the smallest correct unit IS a whole chunk, and this rule never licenses leaving a requested chunk untouched or adding a token amount of text to it.
@@ -828,7 +851,7 @@ _RE_JSON_UNICODE_BODY = re.compile(r"u[0-9a-fA-F]{4}")
 def _is_json_only_escape(text: str, pos: int) -> bool:
     r"""
     True when the single-backslash escape whose letter is at ``pos`` is one a
-    correctly escaping model writes and raw LaTeX does not: ``\uXXXX`` (Gemini
+    correctly escaping model writes and raw LaTeX does not: ``\uXXXX`` (the model
     routinely writes ``&`` as ``\u0026``), ``\/``, and a tab / carriage return
     that is not the start of a macro (``\t\\item``, ``\r\n``; ``\textbf`` and
     ``\right`` are macros).
@@ -1132,7 +1155,9 @@ def _compact_conversation_history(
     if len(messages) <= 2 + (keep_recent_turns * 2):
         return messages
 
-    cutoff_index = len(messages) - (keep_recent_turns * 2)
+    # Even when the last assistant turn is too large to replay, retain the
+    # latest observation (including compile feedback and any attached images).
+    cutoff_index = min(last, len(messages) - (keep_recent_turns * 2))
     compacted: List[Dict[str, Any]] = []
 
     for idx, msg in enumerate(messages):
@@ -1219,6 +1244,85 @@ def _compact_conversation_history(
             compacted.append(msg)
 
     return compacted
+
+
+MAX_CONTINUATIONS = 8
+_CONTINUE_JSON = (
+    "Your previous JSON response reached the output limit. Continue at its exact next "
+    "character, including any unfinished string or escape. Return only the remaining "
+    "JSON, without repeating text, adding Markdown fences or summarizing the document."
+)
+
+
+def _agent_history(messages: List[Dict[str, Any]], input_tokens: int,
+                   draft: str = "") -> List[Dict[str, Any]]:
+    """Fit the request into context without changing the response assembled locally."""
+    # Allow for JSON escaping, LaTeX commands and message framing. Prefer retaining
+    # the live draft over replaying large tool calls that have already run.
+    char_budget = max(0, input_tokens * 3 - 1024)
+    if draft:
+        char_budget -= len(_CONTINUE_JSON)
+    for recent in (2, 1, 0):
+        history = _compact_conversation_history(messages, keep_recent_turns=recent)
+        room = char_budget - sum(len(_content_text(m.get("content"))) for m in history)
+        if room >= len(draft):
+            break
+    if draft:
+        replay = draft
+        if len(draft) > room:
+            # Only the prompt gets a rolling window. Never splice this marker into the edit.
+            marker = "[Continuing the end of an earlier JSON response]\n"
+            replay = marker + draft[-max(1, room - len(marker)):]
+        history.extend([{"role": "assistant", "content": replay},
+                        {"role": "user", "content": _CONTINUE_JSON}])
+    return history
+
+
+def _read_agent_reply(step: int, trace: AgentTrace, messages: List[Dict[str, Any]],
+                      decision: ContextDecision, **chat_kwargs: Any
+                      ) -> Generator[Dict[str, Any], None, Tuple[str, Dict[str, Any]]]:
+    """Assemble a complete tool call before exposing any part of it to the workspace."""
+    draft = ""
+    for part in range(MAX_CONTINUATIONS + 1):
+        history = _agent_history(messages, decision.available_tokens, draft)
+        if part:
+            yield {"type": "status", "step": step,
+                   "message": f"Continuing a long response (part {part + 1})…"}
+        else:
+            raw_chars = sum(len(_content_text(m.get("content"))) for m in messages)
+            compact_chars = sum(len(_content_text(m.get("content"))) for m in history)
+            trace.record_step_tokens(step=step, raw_chars=raw_chars, compacted_chars=compact_chars,
+                                     estimated_tokens=compact_chars // 4)
+
+        started = time.monotonic()
+        response = {}
+        try:
+            response = yield from _chat_with_outage_status(
+                step, trace, messages=history, max_tokens=decision.step_max_tokens, **chat_kwargs
+            )
+        finally:
+            trace.record_llm_call(latency_ms=(time.monotonic() - started) * 1000,
+                                  usage=response.get("usage"))
+
+        fragment = response.get("content") or ""
+        if part and fragment.lstrip().startswith("```"):
+            fragment = re.sub(r"^\s*```(?:json)?[ \t]*\r?\n?", "", fragment)
+            fragment = re.sub(r"\r?\n?```\s*$", "", fragment)
+        if not fragment or (part and fragment == draft):
+            break
+        draft += fragment
+        limited = response.get("finish_reason") in ("length", "max_tokens")
+        # Some endpoints report length exactly at the closing brace. Avoid
+        # requesting extra text after a complete JSON reply.
+        if not limited or draft.rstrip().endswith(("}", "```")):
+            parsed = _parse_agent_response(draft)
+            if parsed or (not limited and not part):
+                return draft, parsed
+        if not limited:
+            break
+
+    logger.warning("Incomplete agent JSON at step %s after %s part(s)", step, part + 1)
+    return "", {}
 
 
 # ============================================================================
@@ -1345,8 +1449,7 @@ def _raw_step_budget(
 
     # 1. Full document rewrite & expansion: enough room to batch every chunk,
     #    not one step per chunk. The prompt mandates batched `tool_calls: [...]`
-    #    and compute_step_max_tokens funds it, so the budget assumes several
-    #    chunks land per turn plus headroom for verification and self-correction.
+    #    so allow several chunks per turn plus time for verification and repair.
     if scope in (
         ScopeType.FULL_DOCUMENT_REWRITE.value,
         "FULL_DOCUMENT_REWRITE",
@@ -1698,19 +1801,12 @@ def stream_agent(
     redesign_guidance = ""
     if is_redesign_request:
         redesign_guidance = (
-            "\n\n=========================================================\n"
-            "REDESIGN / TEMPLATE CHANGE MANDATE (MANDATORY TOOL CALL):\n"
-            "The user explicitly asked to CHANGE THE DESIGN or TEMPLATE of the document.\n"
-            "MANDATORY WORKFLOW:\n"
-            "1. YOU MUST MAKE A TOOL CALL TO `get_template_theme` on Step 1 to fetch the new template/theme styling:\n"
-            "   - If user specified a theme name (e.g. 'nordlight', 'prism', 'minimalist', 'regalia', 'basic', 'sorbonne', 'uwm'):\n"
-            "     Call `get_template_theme(category='ppt', theme_name='<theme>', extract_section='preamble')`.\n"
-            "   - If user asked to change design/template without naming one, call `get_template_theme(category='ppt', theme_name='list')` or fetch an alternative PPT template like 'nordlight' or 'prism':\n"
-            "     `get_template_theme(category='ppt', theme_name='nordlight', extract_section='preamble')`.\n"
-            "2. Read the current preamble with `read_file_range` from line 1 to \\begin{document}.\n"
-            "3. Use `replace_text` to update the styling, color definitions, and packages in the preamble while PRESERVING all user frames, sections, formulas, and text.\n"
-            "4. Run `compile_latex` to confirm the redesigned document compiles cleanly with 0 errors.\n"
-            "=========================================================\n"
+            "REDESIGN / STRUCTURE GUIDANCE:\n"
+            "Follow the user's requested palette, style, layout and structure. Inspect the current preamble and relevant frames. "
+            "Fetch a theme only when explicitly requested by name or useful for the chosen design; custom inline styling is allowed. "
+            "For a visual-only restyle preserve content. If restructuring is requested, reorder, split or combine frames "
+            "without losing substantive content. Apply requested adaptations even with a named template. "
+            "Verify compilation and rendered layout.\n"
         )
 
     # 5. Detect broad multi-chapter requests
@@ -2057,7 +2153,7 @@ def stream_agent(
             f"ORDERED LIST OF DOCUMENT CHUNKS:\n{chunk_items}\n\n"
             "CRITICAL INSTRUCTIONS FOR FAST FULL REWRITE:\n"
             "1. You MUST rewrite EVERY content chunk using the `rewrite_chunk(chunk_id, new_content)` tool.\n"
-            "2. HIGH-SPEED BATCHING MANDATE: Use batched `tool_calls: [...]` to rewrite all content chunks in a single turn (or minimum turns) rather than one round-trip per chunk!\n"
+            "2. Batch complete chunks in `tool_calls: [...]`. Continue over multiple turns for long documents. Preserve full detail in every chunk.\n"
             "3. `rewrite_chunk` uses structural AST byte offsets rather than exact string matches, guaranteeing complete section replacement without needing prior `read_file_range`.\n"
             "4. Completely replace all old topic content and terminology with the new topic/source material.\n"
             "5. After rewriting all chunks, call `compile_latex` ONCE to verify the completed document compiles cleanly.\n"
@@ -2175,32 +2271,19 @@ def stream_agent(
         is_res = bool(re.search(r'\b(?:resume|cv|curriculum\s+vitae)\b', user_lower))
 
         if is_ppt:
-            # A named template wins; otherwise build the clean light OverBranch Standard.
-            named_theme = next((t for t in PPT_THEME_NAMES if re.search(rf'\b{t}\b', user_lower)), None)
-            if named_theme:
-                archetype_hint = (
-                    f"DOCUMENT TARGET: BEAMER PRESENTATION (SLIDES) — TEMPLATE REQUESTED: {named_theme.upper()}\n"
-                    f"- The user asked for the '{named_theme}' template. On step 1 call "
-                    f"`get_template_theme(category='ppt', theme_name='{named_theme}', extract_section='all')` and build the deck on it.\n"
-                    "- Reproduce the template's preamble EXACTLY — its `\\definecolor`s, fonts, colours and `\\setbeamertemplate`s verbatim. Do not substitute or approximate; keep its exact look.\n"
-                    "- Structure: the template's own title slide, an Outline slide, and 6-12 content frames "
-                    "(`\\begin{frame}{Title}`) with clear bullets (max 5-6/slide), blocks, tables and equations. Never place text outside a frame.\n"
-                    "- DIAGRAMS: for any process/architecture/flowchart/relationship diagram, call `generate_diagram` with a node/edge spec instead of hand-writing TikZ."
-                )
-            else:
-                archetype_hint = STANDARD_PPT_SPEC
+            archetype_hint = PRESENTATION_SPEC
         elif is_rep:
             archetype_hint = (
                 "DOCUMENT TARGET: MULTI-CHAPTER SEMINAR / TECHNICAL REPORT\n"
                 "- Document class: `\\documentclass[11pt,a4paper,oneside]{report}`\n"
                 "- Packages: `geometry`, `setspace`, `amsmath,amssymb`, `graphicx`, `booktabs`, `hyperref`, `titlesec`\n"
-                "- Structure: Title/Cover page, Abstract, Table of Contents, and 4-6 detailed chapters with rich academic subsections, mathematical formulas, and benchmark tables."
+                "- Structure: Title/Cover page, Abstract, Table of Contents, and the requested chapters (default 4-6) with rich academic subsections, mathematical formulas, and benchmark tables."
             )
         elif is_pap:
             archetype_hint = (
                 "DOCUMENT TARGET: ACADEMIC RESEARCH PAPER / ARTICLE\n"
                 "- Document class: `\\documentclass[conference]{IEEEtran}` or `\\documentclass[11pt,twocolumn]{article}`\n"
-                "- Structure: Title, Authors, Abstract, Keywords, 5-6 numbered sections (Intro, Related Work, Architecture, Results, Conclusion), References."
+                "- Structure: Title, Authors, Abstract, Keywords, the requested numbered sections (by default Intro, Related Work, Architecture, Results, Conclusion), References."
             )
         elif is_res:
             archetype_hint = (
@@ -2215,16 +2298,17 @@ def stream_agent(
                 "- Generate a complete, elegant, and professional document with all required packages, sections, and content."
             )
 
-        preview = workspace.read_lines(1, min(50, total_lines)) if total_lines > 1 else "(Empty file)"
+        if not context_decision.fits_in_context:
+            preview = "(Large file. Read the preamble and relevant ranges as needed.)"
+        else:
+            preview = workspace.read_lines(1, min(50, total_lines)) if total_lines > 1 else "(Empty file)"
         ref_guidance = (
             "SOURCE MATERIAL GUIDANCE:\n"
             "An attached reference document is provided above. Synthesize its key findings, methodology, and tables directly into this document.\n"
             if stored_attachments else ""
         )
         creation_step_1 = (
-            "1. Start by calling `get_template_theme` to retrieve the requested template/theme styling.\n"
-            if is_redesign_request
-            else "1. Read the current file (if not empty) with `read_file_range`.\n"
+            "1. Use the context already supplied; read missing source or requested template styling only as needed.\n"
         )
         user_content = (
             f"USER REQUEST (DOCUMENT CREATION / CONVERSION MODE):\n{user_instruction}\n\n"
@@ -2242,6 +2326,11 @@ def stream_agent(
             f"{creation_step_1}"
             "2. Generate the complete, publication-grade LaTeX code from `\\documentclass` to `\\end{document}`.\n"
             "3. Use `replace_text` to write the newly created document into the workspace.\n"
+            "   Follow the requested length, chapter count and slide count over any defaults. "
+            "For a long document, write a compilable first batch, then add complete chapters, "
+            "sections or frames before `\\end{document}` using `replace_text` in subsequent turns. "
+            "Keep the closing command in each replacement. Do not abbreviate, use placeholders, "
+            "or finish until every requested part is written.\n"
             "4. Call `compile_latex` to check that the newly created document compiles with 0 errors.\n"
             "5. If compilation succeeds, signal done=true with a summary of what you created."
         )
@@ -2282,7 +2371,7 @@ def stream_agent(
             )
         elif is_redesign_request:
             start_instruction = (
-                "Start by calling `get_template_theme` to retrieve the new template styling, then inspect the preamble with `read_file_range` and apply the theme using `replace_text`."
+                "Inspect the existing styling and relevant frames, then apply the requested design or structure changes. Fetch a named template if requested; custom styling is allowed."
             )
         else:
             start_instruction = "Start by locating where to make your edits and apply them."
@@ -2734,8 +2823,7 @@ def stream_agent(
     def render_message(text: str, imgs: List[Dict[str, Any]]) -> Dict[str, Any]:
         if not imgs:
             return {"role": "user", "content": text}
-        return {"role": "user", "content": [text_part(text)] + [
-            image_part(im["data"], im.get("mime") or "image/png") for im in imgs]}
+        return {"role": "user", "content": [text_part(text)] + _labeled_image_parts(imgs)}
 
     def visual_gate() -> Optional[Dict[str, Any]]:
         """
@@ -2910,7 +2998,7 @@ def stream_agent(
             # The same pages are measured again after the edit, whatever they were found by.
             visual_target = look_args if look_args.get("node_id") else {"pages": look["pages"]}
             visual_before = list(look.get("issues") or [])
-            look_json = json.dumps(look, indent=2, ensure_ascii=False)[:_RESULT_CHAR_LIMITS["view_rendered_pages"]]
+            look_json = _tool_observation("view_rendered_pages", look, batch=False)
             messages.append({"role": "assistant", "content": json.dumps({
                 "thought": "This request is about how the page looks, so I look at the compiled page first.",
                 "tool_call": {"name": "view_rendered_pages", "arguments": look_args}})})
@@ -2996,50 +3084,14 @@ def stream_agent(
                     _expansion_progress_note(expansion_rows(), expansion_batch),
                 ) if x))
 
-        # Compact older conversation history to keep network payload lightweight and fast
-        compact_messages = _compact_conversation_history(messages)
-
-        raw_chars = sum(len(_content_text(m.get("content", ""))) for m in messages)
-        compact_chars = sum(len(_content_text(m.get("content", ""))) for m in compact_messages)
-        agent_trace.record_step_tokens(
-            step=steps_taken,
-            raw_chars=raw_chars,
-            compacted_chars=compact_chars,
-            estimated_tokens=compact_chars // 4,
-        )
-
-        # Allocate token budget dynamically based on context strategy, scope, and step
-        step_max_tokens = compute_step_max_tokens(
-            strategy=context_decision.strategy,
-            scope=scope,
-            step_number=steps_taken,
-            is_creation=is_creation_request,
-            total_steps=actual_max_steps,
-        )
-
-        # LLM call via provider router
-        t_llm_start = time.time()
         try:
-            response = yield from _chat_with_outage_status(
-                steps_taken,
-                agent_trace,
-                messages=compact_messages,
-                model=model,
-                temperature=0.1,
-                max_tokens=step_max_tokens,
-                api_keys=api_keys,
-                cancel_token=cancel_token,
-            )
-            agent_trace.record_llm_call(
-                latency_ms=(time.time() - t_llm_start) * 1000,
-                usage=response.get("usage") if isinstance(response, dict) else None,
+            content, parsed = yield from _read_agent_reply(
+                steps_taken, agent_trace, messages, context_decision,
+                model=model, temperature=0.1, api_keys=api_keys, cancel_token=cancel_token,
             )
         except LLMOperationCancelled:
             raise
         except Exception as e:
-            agent_trace.record_llm_call(
-                latency_ms=(time.time() - t_llm_start) * 1000,
-            )
             logger.error(f"LLM call failed at step {steps_taken}: {type(e).__name__}: {str(e)[:200]}")
             llm_failure = _friendly_llm_error(e)
             agent_trace.failure_reason = f"llm_unavailable:{getattr(getattr(e, 'kind', None), 'value', type(e).__name__)}"
@@ -3056,68 +3108,15 @@ def stream_agent(
                 yield _phase("failed", llm_failure, details={"operation": "llm_call"})
             break
 
-        raw_content = response.get("content", "")
-        finish_reason = response.get("finish_reason", "stop")
-
-        # Handle truncated responses — LLM ran out of output tokens
-        if finish_reason in ("length", "max_tokens") and raw_content:
-            logger.warning(f"LLM response truncated (finish_reason={finish_reason}) at step {steps_taken}. Requesting continuation...")
-            messages.append({"role": "assistant", "content": raw_content})
-            messages.append({
-                "role": "user",
-                "content": "Your previous response was truncated. Please COMPLETE the JSON object from where you left off. Output ONLY the remaining part of the JSON.",
-            })
-            cont_succeeded = False
-            try:
-                continuation = yield from _chat_with_outage_status(
-                    steps_taken,
-                    agent_trace,
-                    messages=_compact_conversation_history(messages),
-                    model=model,
-                    temperature=0.1,
-                    max_tokens=4096,
-                    api_keys=api_keys,
-                    cancel_token=cancel_token,
-                )
-                cont_text = continuation.get("content", "")
-                cont_finish = continuation.get("finish_reason", "stop")
-                if cont_text:
-                    if cont_text.strip().startswith("```"):
-                        cont_text = re.sub(r"^\s*```(?:json)?\s*", "", cont_text)
-                        cont_text = re.sub(r"\s*```\s*$", "", cont_text)
-                    combined = raw_content + cont_text
-                    # Check if combined text forms a valid complete JSON
-                    if cont_finish not in ("length", "max_tokens") and _parse_agent_response(combined):
-                        raw_content = combined
-                        cont_succeeded = True
-            except LLMOperationCancelled:
-                raise
-            except Exception as e:
-                logger.warning(f"Continuation chat failed: {e}")
-            finally:
-                messages = messages[:-2]
-
-            if not cont_succeeded:
-                # Discard truncated edit to prevent document corruption
-                logger.warning(f"Discarding truncated model response at step {steps_taken}.")
-                yield {
-                    "type": "status",
-                    "step": steps_taken,
-                    "message": "⚠️ AI response was cut off by token limit. Discarding partial edit...",
-                }
-                messages.append({"role": "assistant", "content": raw_content})
-                messages.append({
-                    "role": "user",
-                    "content": (
-                        "DISCARDED: Your response was truncated by the token limit and could not be completed. "
-                        "The partial edit was discarded to prevent document corruption. "
-                        "Please submit a smaller, more focused edit targeting only one section or slide at a time."
-                    ),
-                })
-                continue
-
-        content = raw_content.strip()
-        parsed = _parse_agent_response(content)
+        if not content:
+            yield {"type": "status", "step": steps_taken,
+                   "message": "The edit was incomplete. Retrying in smaller sections…"}
+            messages.append({"role": "assistant", "content": "My previous edit was incomplete."})
+            messages.append({"role": "user", "content": (
+                "The incomplete JSON was not applied. Split the work into complete edits, one "
+                "section or slide group per turn. Keep all requested detail across the turns."
+            )})
+            continue
 
         if not parsed:
             # LLM returned non-JSON — nudge it back
@@ -3403,6 +3402,9 @@ def stream_agent(
                     room = max(0, MAX_STEP_IMAGES - len(step_images))
                     step_images.extend(tool_images[:room])
                     tool_result["images_attached"] = min(len(tool_images), room)
+                    tool_result["image_labels_attached"] = [im.get("label", "Tool image") for im in tool_images[:room]]
+                    if len(tool_images) > room:
+                        tool_result["image_labels_omitted"] = [im.get("label", "Tool image") for im in tool_images[room:]]
                     from .visual_tools import thumbnail_data_url
                     for im in tool_images[:room]:
                         thumb = thumbnail_data_url(im["data"])
@@ -3588,10 +3590,7 @@ def stream_agent(
             # Format observation for the LLM
             if len(tool_results_list) == 1:
                 tool_name, tool_args, tool_result = tool_results_list[0]
-                result_str = json.dumps(tool_result, indent=2, ensure_ascii=False)
-                result_limit = _RESULT_CHAR_LIMITS.get(tool_name, 4000)
-                if len(result_str) > result_limit:
-                    result_str = result_str[:result_limit] + "\n... (truncated)"
+                result_str = _tool_observation(tool_name, tool_result, batch=False)
 
                 # Tailor follow-up instruction based on the tool that just executed
                 if tool_name == "rewrite_chunk":
@@ -3602,7 +3601,7 @@ def stream_agent(
                             f"TOOL RESULT from `rewrite_chunk`:\n{result_str}\n\n"
                             f"Chunk `{tool_args.get('chunk_id')}` updated successfully in shadow buffer. "
                             f"Remaining unedited chunk(s): {remaining}. "
-                            f"Proceed with `rewrite_chunk` for the next chunk: `{remaining[0]}` (or use batched `tool_calls: [...]` to rewrite all remaining chunks in one turn)."
+                            f"Proceed with `rewrite_chunk` for the next chunk: `{remaining[0]}` (or batch several complete chunks in `tool_calls: [...]`)."
                         )
                     else:
                         followup_msg = (
@@ -3701,12 +3700,9 @@ def stream_agent(
             else:
                 # Batch results summary
                 results_summary = []
-                for t_name, t_args, t_res in tool_results_list:
-                    res_json = json.dumps(t_res, ensure_ascii=False)
-                    batch_limit = _BATCH_RESULT_CHAR_LIMITS.get(t_name, 150)
-                    if len(res_json) > batch_limit:
-                        res_json = res_json[:batch_limit] + "..."
-                    results_summary.append(f"- `{t_name}`({json.dumps(t_args, ensure_ascii=False)}): {res_json}")
+                for t_name, _, t_res in tool_results_list:
+                    res_json = _tool_observation(t_name, t_res, batch=True)
+                    results_summary.append(f"- `{t_name}`: {res_json}")
 
                 touched = workspace.get_touched_chunks()
                 remaining = [c.chunk_id for c in content_chunks if c.chunk_id not in touched]
@@ -3725,8 +3721,7 @@ def stream_agent(
                     )
 
             if step_images:
-                followup_content: Any = [text_part(followup_msg)] + [
-                    image_part(im["data"], im.get("mime") or "image/png") for im in step_images]
+                followup_content: Any = [text_part(followup_msg)] + _labeled_image_parts(step_images)
             else:
                 followup_content = followup_msg
             messages.append({
@@ -4115,6 +4110,10 @@ def stream_agent(
 
     trace_manager.emit_agent_trace(agent_trace)
     trace_summary = agent_trace.summary()
+    response_model = {
+        "model_used": agent_trace.model_used if agent_trace.provider else None,
+        "is_fallback": agent_trace.fallback_used,
+    }
 
     # Explicitly sanitize agent explanation before emitting final events
     agent_explanation = sanitize_agent_explanation(agent_explanation)
@@ -4172,6 +4171,7 @@ def stream_agent(
                         "edit_count": 0,
                         "elapsed_ms": elapsed_ms,
                         "trace": trace_summary,
+                        **response_model,
                         "validation_errors": val_errors,
                         "errored_code": None,
                     },
@@ -4271,8 +4271,7 @@ def stream_agent(
                 "modified_files": all_modified,
                 "imported_assets": kept_assets,
                 "pdf_conversion_job_id": pdf_conversion_job_id,
-                "is_fallback": False,
-                "model_used": model,
+                **response_model,
                 "fallback_notice": None,
             },
         }
@@ -4301,8 +4300,7 @@ def stream_agent(
                 "errored_code": errored_code,
                 "detailed_errors": detailed_errors[:10],
                 "compile_log": compile_log[-4000:] if compile_log else "",
-                "is_fallback": False,
-                "model_used": model,
+                **response_model,
                 "fallback_notice": None,
             },
         }

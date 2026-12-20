@@ -41,6 +41,7 @@ MAX_VIEW_PAGES = 3
 VIEW_DPI = int(os.getenv("AGENT_VIEW_DPI", "110") or 110)
 MAX_ISSUES = 24
 THUMBNAIL_PX = 360
+MAX_VIEW_PX = 1600  # Bound image tokens and raster allocation before rendering.
 
 SCAN_PAGES = 40           # pages measured when no target is given, to find the ones with defects
 
@@ -129,6 +130,8 @@ def parse_pages(value: Any, page_count: int) -> List[int]:
     raw: List[int] = []
     if isinstance(value, bool) or value in (None, ""):
         return []
+    if isinstance(value, float) and (not value.is_integer()):
+        return []
     if isinstance(value, (int, float)):
         raw = [int(value)]
     elif isinstance(value, (list, tuple)):
@@ -136,11 +139,12 @@ def parse_pages(value: Any, page_count: int) -> List[int]:
             raw.extend(parse_pages(v, page_count))
         return list(dict.fromkeys(raw))
     else:
-        for part in re.split(r"[,\s;]+", str(value)):
+        normalized = re.sub(r"(\d+)\s*(?:-|–|to)\s*(\d+)", r"\1-\2", str(value))
+        for part in re.split(r"[,\s;]+", normalized):
             m = re.fullmatch(r"(\d+)\s*(?:-|–|to)\s*(\d+)", part)
             if m:
                 a, b = int(m.group(1)), int(m.group(2))
-                raw.extend(range(min(a, b), max(a, b) + 1))
+                raw.extend(range(max(1, min(a, b)), min(page_count, max(a, b)) + 1))
             elif part.isdigit():
                 raw.append(int(part))
     return list(dict.fromkeys(p for p in raw if 1 <= p <= page_count))
@@ -281,7 +285,6 @@ def view_rendered_pages_tool(ws: "ShadowWorkspace", args: Dict[str, Any]) -> Dic
     import pymupdf
     with pymupdf.open(stream=pdf, filetype="pdf") as doc:
         page_count = doc.page_count
-        sizes = {i + 1: (round(p.rect.width, 1), round(p.rect.height, 1)) for i, p in enumerate(doc)}
 
     code = ws.get_buffer()
     resolved_from = ""
@@ -294,9 +297,12 @@ def view_rendered_pages_tool(ws: "ShadowWorkspace", args: Dict[str, Any]) -> Dic
     if whole_document:
         # Every page is measured; the images shown are the pages with the heaviest defects.
         pages = list(range(1, min(page_count, SCAN_PAGES) + 1))
-        resolved_from = "every page of the document"
+        resolved_from = f"first {len(pages)} of {page_count} document pages"
     elif pages:
         resolved_from = "the pages requested"
+    elif args.get("pages", args.get("page")) not in (None, "", []):
+        return {"success": False, "page_count": page_count,
+                "error": f"No valid pages requested. Use page numbers or ranges from 1 to {page_count}."}
     elif node_id:
         node = ws.resolve_node(node_id)
         if node is None:
@@ -359,8 +365,13 @@ def view_rendered_pages_tool(ws: "ShadowWorkspace", args: Dict[str, Any]) -> Dic
                     item["other_source"] = _excerpt(second[1], o_first, o_last)
         reported.append(item)
 
-    rendered = render_pages(pdf, pages, dpi=VIEW_DPI)
+    rendered = render_pages(pdf, pages, dpi=VIEW_DPI, max_px=MAX_VIEW_PX)
     images = [{"data": png, "mime": "image/png", "label": f"page {n}"} for n, png in rendered]
+    rendered_numbers = {n for n, _ in rendered}
+    failed_pages = [n for n in pages if n not in rendered_numbers]
+    with pymupdf.open(stream=pdf, filetype="pdf") as doc:
+        sizes = {str(n): [round(doc[n - 1].rect.width, 1), round(doc[n - 1].rect.height, 1)]
+                 for n in pages}
 
     affected = sorted({i.page for i in issues})
     if whole_document and not reported:
@@ -379,17 +390,23 @@ def view_rendered_pages_tool(ws: "ShadowWorkspace", args: Dict[str, Any]) -> Dic
         "success": True,
         "pages": pages,
         "page_count": page_count,
-        "page_size_pt": {str(n): list(sizes[n]) for n in pages},
+        "page_size_pt": sizes,
         "resolved_from": resolved_from,
         "more_pages_not_shown": truncated,
         "scanned_pages": scanned if whole_document else None,
+        "scan_complete": scanned == page_count if whole_document else None,
+        "pages_not_scanned": page_count - scanned if whole_document else None,
+        "rendered_pages": [n for n, _ in rendered],
+        "render_failed_pages": failed_pages,
         "unambiguous_only": bool(args.get("unambiguous_only")),
         "pages_with_issues": affected,
         "issue_total": len(issues),
         "issues": reported,
         "issue_counts": issue_counts(issues),
         "summary": summary,
-        "note": ("The rendered page image(s) accompany this result when the model accepts images. "
-                 "The measurements above come from the same render and do not depend on that."),
+        "note": ((f"Images could not be rendered for pages {failed_pages}; use measurements for those pages. "
+                  if failed_pages else "") +
+                 "Available page images accompany this result when the model accepts images. "
+                 "Measurements do not depend on image delivery."),
         "_images": images,
     }

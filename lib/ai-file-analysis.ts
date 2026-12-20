@@ -3,7 +3,7 @@ import { authFetch } from "@/lib/api-client";
 
 export interface FileAnalysisUsage {
   promptTokens?: number;
-  candidatesTokens?: number;
+  completionTokens?: number;
   totalTokens?: number;
 }
 
@@ -20,7 +20,6 @@ export interface FileAnalysisResponse {
 export interface AnalyzeFileOptions {
   file: File;
   prompt: string;
-  provider?: string;
   model?: string;
   stream?: boolean;
   onChunk?: (chunkText: string) => void;
@@ -35,17 +34,16 @@ const BACKEND_URL = (
 
 /**
  * Reusable client function for sending uploaded files + custom prompts
- * to Gemini (or other configured providers) via OverBranch's protected tRPC file analysis procedure.
+ * to the configured model via OverBranch's protected tRPC file analysis procedure.
  */
 export async function analyzeFile(options: AnalyzeFileOptions): Promise<FileAnalysisResponse> {
-  const { file, prompt, provider = "gemini", model, stream = true, onChunk, signal } = options;
+  const { file, prompt, model, stream = true, onChunk, signal } = options;
 
   // If streaming is requested and onChunk handler is supplied, stream from backend directly
   if (stream && onChunk) {
     const formData = new FormData();
     formData.append("file", file);
     formData.append("prompt", prompt);
-    formData.append("provider", provider);
     if (model) {
       formData.append("model", model);
     }
@@ -91,28 +89,22 @@ export async function analyzeFile(options: AnalyzeFileOptions): Promise<FileAnal
               const dataStr = trimmed.substring(6).trim();
               if (!dataStr) continue;
 
+              let data;
               try {
-                const data = JSON.parse(dataStr);
-                if (data.error) {
-                  throw new Error(data.detail || "Error during streaming analysis.");
-                }
-
-                if (data.chunk) {
-                  accumulatedText += data.chunk;
-                  if (onChunk) {
-                    onChunk(data.chunk);
-                  }
-                }
-
-                if (data.done) {
-                  if (data.usage) {
-                    finalUsage = data.usage;
-                  }
-                }
-              } catch (e: any) {
-                if (e.message && e.message !== "Unexpected end of JSON input") {
-                  console.warn("Failed to parse SSE data chunk:", e);
-                }
+                data = JSON.parse(dataStr);
+              } catch (error) {
+                console.warn("Failed to parse SSE data chunk:", error);
+                continue;
+              }
+              if (data.error) {
+                throw new Error(data.detail || "Error during streaming analysis.");
+              }
+              if (data.chunk) {
+                accumulatedText += data.chunk;
+                onChunk(data.chunk);
+              }
+              if (data.done && data.usage) {
+                finalUsage = data.usage;
               }
             }
           }
@@ -127,7 +119,6 @@ export async function analyzeFile(options: AnalyzeFileOptions): Promise<FileAnal
         mimeType: file.type || "application/octet-stream",
         analysis: accumulatedText,
         usage: finalUsage,
-        provider,
       };
     }
   }
@@ -141,7 +132,6 @@ export async function analyzeFile(options: AnalyzeFileOptions): Promise<FileAnal
     fileBase64,
     mimeType: file.type || "application/octet-stream",
     prompt,
-    provider,
     model,
   });
 
@@ -151,7 +141,7 @@ export async function analyzeFile(options: AnalyzeFileOptions): Promise<FileAnal
     mimeType: file.type || "application/octet-stream",
     analysis: result.analysis || result.result || "",
     usage: result.usage,
-    provider: result.provider || provider,
+    provider: result.provider,
   };
 }
 

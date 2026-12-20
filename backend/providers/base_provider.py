@@ -1,7 +1,7 @@
 """
 base_provider.py — Abstract LLM Provider Interface
 
-All LLM providers (Groq, Gemini, etc.) implement this interface
+Configured model endpoints implement this interface
 to ensure a unified chat completion contract across the backend.
 """
 
@@ -60,7 +60,7 @@ class LLMProvider(ABC):
 
     @abstractmethod
     def get_provider_name(self) -> str:
-        """Returns a human-readable provider name (e.g. 'Groq', 'Gemini')."""
+        """Returns a human-readable provider name (e.g. 'primary', 'fallback')."""
         ...
 
     @abstractmethod

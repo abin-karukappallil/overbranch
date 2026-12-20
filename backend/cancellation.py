@@ -3,7 +3,7 @@ cancellation.py — Thread-safe Cancellation & Resource Abort System
 
 Provides CancellationToken and CancellationManager to immediately halt
 in-flight AI generation, close streaming HTTP connections to LLM providers
-(Gemini Web2API, OpenRouter), and stop section loops / auto-repairs
+(primary and fallback), and stop section loops / auto-repairs
 when the user stops the response or disconnects.
 """
 

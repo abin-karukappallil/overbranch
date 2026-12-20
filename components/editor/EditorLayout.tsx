@@ -149,6 +149,7 @@ interface ChatMessage {
   text: string;
   time: string;
   mode?: ChatMode;
+  modelUsed?: string;
   edits?: EditItem[];
   /** The file these edits were computed against; they may only be applied to it. */
   editsFile?: string;
@@ -512,7 +513,7 @@ export function EditorLayout({
   const announcedAttachmentsRef = useRef<Set<string>>(new Set());
   const [isFileAnalyzerOpen, setIsFileAnalyzerOpen] = useState<boolean>(false);
   const [isApiSettingsOpen, setIsApiSettingsOpen] = useState<boolean>(false);
-  const [activeModelName, setActiveModelName] = useState<string>("gemini-3.7-flash");
+  const [activeModelName, setActiveModelName] = useState<string>("");
   const [agentProgressSteps, setAgentProgressSteps] = useState<{ step: string; message: string; icon: string }[]>([]);
   const [filesRefreshTrigger, setFilesRefreshTrigger] = useState<number>(0);
   const [pdfImportOpen, setPdfImportOpen] = useState(false);
@@ -895,35 +896,7 @@ export function EditorLayout({
   }, [activeMobileTab]);
 
   // ─── Model Selector State ────────────────────────────────────────────────
-  const [availableModels, setAvailableModels] = useState<ProviderGroup[]>([
-    {
-      name: "Gemini Web2API",
-      models: [
-        { id: "gemini-3.7-flash", label: "Gemini 3.7 Flash", default: true },
-        { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash", default: false },
-        { id: "gemini-3.5-flash", label: "Gemini 3.5 Flash", default: false },
-        { id: "gemini-3.5-flash-thinking", label: "Gemini 3.5 Flash Thinking", default: false },
-        { id: "gemini-3.5-flash-thinking-lite", label: "Gemini 3.5 Flash Thinking Lite", default: false },
-      ],
-    },
-    {
-      name: "FreeLLM API",
-      models: [
-        { id: "auto:smart", label: "FreeLLM Auto Smart", default: false },
-        { id: "auto", label: "FreeLLM Auto Router", default: false },
-        { id: "auto:fast", label: "FreeLLM Auto Fast", default: false },
-        { id: "openai/gpt-oss-120b", label: "GPT-OSS-120B", default: false },
-      ],
-    },
-    {
-      name: "OpenRouter",
-      models: [
-        { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra Free", default: false },
-        { id: "minimax/minimax-m3:free", label: "Minimax 3 Free", default: false },
-        { id: "deepseek/deepseek-v4-flash:free", label: "DeepSeek V4 Flash Free", default: false },
-      ],
-    },
-  ]);
+  const [availableModels, setAvailableModels] = useState<ProviderGroup[]>([]);
 
   // Fetch available models via protected tRPC on mount
   useEffect(() => {
@@ -2297,7 +2270,7 @@ export function EditorLayout({
           file_path: activeFilePath || "main.tex",
           user_prompt: userText,
           current_code: currentDocumentText(),
-          model: activeModelName || "auto:smart",
+          model: activeModelName,
           // Attached files are already on the server (see useChatAttachments); the
           // agent reads them from this chat's session.
           mode: effectiveMode,
@@ -2592,6 +2565,7 @@ export function EditorLayout({
           text: responseText,
           time: assistantTime,
           mode: effectiveMode,
+          modelUsed: typeof data.model_used === "string" ? data.model_used : undefined,
           edits: editsList,
           editsFile: data.file || activeFilePath || "main.tex",
           isApplied: false,
@@ -3950,6 +3924,11 @@ export function EditorLayout({
                         <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                       )}
                       {renderMessageEditsCard(m)}
+                      {m.sender === "assistant" && m.modelUsed && (
+                        <span className="mt-1 break-all text-[10px] leading-relaxed text-ob-muted">
+                          Model: {m.modelUsed}
+                        </span>
+                      )}
                     </div>
                   ))}
                   {isAgentThinking && (
@@ -4253,6 +4232,11 @@ export function EditorLayout({
                   <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                 )}
                 {renderMessageEditsCard(m)}
+                {m.sender === "assistant" && m.modelUsed && (
+                  <span className="mt-1 break-all text-[10px] leading-relaxed text-ob-muted">
+                    Model: {m.modelUsed}
+                  </span>
+                )}
               </div>
             ))}
             {isAgentThinking && (

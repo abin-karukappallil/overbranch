@@ -538,19 +538,17 @@ def get_tools_prompt_block(mode: str = "edit") -> str:
     Only the tools for ``mode`` are listed (see prompt_tool_definitions); hidden
     tools remain executable through ``execute_tool``.
     """
-    lines = ["AVAILABLE TOOLS:"]
-    for i, tool in enumerate(prompt_tool_definitions(mode), 1):
+    lines = ["AVAILABLE TOOLS (name:type; ? = optional, otherwise required):"]
+    for tool in prompt_tool_definitions(mode):
         params_desc = []
         params = tool.get("parameters", {})
         required = tool.get("required", [])
         for pname, pspec in params.items():
-            req_marker = " (REQUIRED)" if pname in required else " (optional)"
-            params_desc.append(f"    - {pname}: {pspec.get('type', 'string')}{req_marker} — {pspec.get('description', '')}")
+            req_marker = "" if pname in required else "?"
+            params_desc.append(f"{pname}{req_marker}:{pspec.get('type', 'string')} — {pspec.get('description', '')}")
 
-        params_block = "\n".join(params_desc) if params_desc else "    (no parameters)"
-        lines.append(f"\n{i}. `{tool['name']}`")
-        lines.append(f"   {tool['description']}")
-        lines.append(f"   Parameters:\n{params_block}")
+        lines.append(f"\n`{tool['name']}` — {tool['description']}")
+        lines.extend(params_desc or ["(no parameters)"])
 
     return "\n".join(lines)
 

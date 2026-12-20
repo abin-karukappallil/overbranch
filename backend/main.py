@@ -27,6 +27,9 @@ from compile_queue import compile_queue, CompileQueueFullError
 import project_storage
 import file_analyzer
 import template_service
+from logging_config import configure_logging
+
+configure_logging()
 
 logger = logging.getLogger("main")
 

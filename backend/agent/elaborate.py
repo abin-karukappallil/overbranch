@@ -43,6 +43,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Sequence, Tuple, TYPE_CHECKING
 
+from context_strategy import get_agent_max_tokens
 from document_index import get_expansion_units
 from edit_validator import (
     EXPANSION_MIN_NEW_CHARS, EXPANSION_MIN_RETENTION, content_words,
@@ -271,13 +272,13 @@ def _strip_fences(text: str) -> str:
     return out.strip("\r\n")
 
 
-def _chat(prompt: str, cancel_token: Any = None, max_tokens: int = 4000) -> str:
+def _chat(prompt: str, cancel_token: Any = None) -> str:
     from providers.router import DEFAULT_MODEL, provider_router
     resp = provider_router.chat(
         messages=[{"role": "user", "content": prompt}],
         model=DEFAULT_MODEL,
         temperature=0.4,
-        max_tokens=max_tokens,
+        max_tokens=get_agent_max_tokens(DEFAULT_MODEL),
         cancel_token=cancel_token,
     )
     return _strip_fences(str(resp.get("content") or ""))
@@ -298,7 +299,7 @@ def generate_addition(block_title: str, block_kind: str, block_text: str, target
         prompt = _build_prompt(block_title, block_kind, block_text, target, outline,
                                instruction, has_bib, reasons)
         try:
-            addition = _chat(prompt, cancel_token, max_tokens=max(2000, target * 3))
+            addition = _chat(prompt, cancel_token)
         except Exception as err:  # noqa: BLE001 — reported, not raised
             logger.warning(f"elaborate: generation failed for {block_title!r}: {err}")
             return None, [f"the model could not be reached: {err}"]
