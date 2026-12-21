@@ -31,17 +31,18 @@ class ModelProvider(LLMProvider):
             return 120.0
 
     def _get_client_for_key(self, api_key: str, base_url: Optional[str] = None):
-        import httpx
         from openai import OpenAI
 
         idle = self.idle_timeout()
         target_base = base_url or self.base_url
         cache_key = (api_key, target_base, idle)
         if cache_key not in self._clients:
+            # Both httpx and httpx2 accept (connect, read, write, pool).
+            timeout = (min(10.0, idle), idle, 30.0, 30.0)
             self._clients[cache_key] = OpenAI(
                 api_key=api_key,
                 base_url=target_base,
-                timeout=httpx.Timeout(connect=min(10.0, idle), read=idle, write=30.0, pool=30.0),
+                timeout=timeout,
                 max_retries=0,  # The router owns retries and failover.
             )
         return self._clients[cache_key]
