@@ -1,0 +1,16 @@
+# OverBranch server latexmkrc - project rc files are never read (-norc).
+use File::Basename;
+sub ob_makeglossaries {
+    my ($base_name, $path) = fileparse($_[0]);
+    my @args = ("-q", "-d", $path, $base_name);
+    return system("makeglossaries", @args);
+}
+add_cus_dep('glo', 'gls', 0, 'ob_makeglossaries');
+add_cus_dep('acn', 'acr', 0, 'ob_makeglossaries');
+add_cus_dep('slo', 'sls', 0, 'ob_makeglossaries');
+add_cus_dep('nlo', 'nls', 0, 'ob_makenomenclature');
+sub ob_makenomenclature {
+    return system("makeindex", "$_[0].nlo", "-s", "nomencl.ist", "-o", "$_[0].nls");
+}
+push @generated_exts, 'glo', 'gls', 'glg', 'acn', 'acr', 'alg', 'slo', 'sls', 'slg', 'nlo', 'nls', 'nlg', 'ist';
+$max_repeat = 6;

@@ -117,40 +117,7 @@ _LATEXMK_ENGINE_FLAG = {"pdflatex": "-pdf", "xelatex": "-pdfxe", "lualatex": "-p
 # Server-side latexmkrc. Project rc files (.latexmkrc / latexmkrc) are Perl and are
 # NEVER executed: latexmk runs with -norc and only this file via -r. It registers the
 # custom dependencies Overleaf's own rc registers (makeindex is built into latexmk).
-_SERVER_LATEXMKRC = r"""# OverBranch server latexmkrc - project rc files are never read (-norc).
-use File::Basename;
-sub ob_makeglossaries {
-    my ($base_name, $path) = fileparse($_[0]);
-    my @args = ("-q", "-d", $path, $base_name);
-    return system("makeglossaries", @args);
-}
-add_cus_dep('glo', 'gls', 0, 'ob_makeglossaries');
-add_cus_dep('acn', 'acr', 0, 'ob_makeglossaries');
-add_cus_dep('slo', 'sls', 0, 'ob_makeglossaries');
-add_cus_dep('nlo', 'nls', 0, 'ob_makenomenclature');
-sub ob_makenomenclature {
-    return system("makeindex", "$_[0].nlo", "-s", "nomencl.ist", "-o", "$_[0].nls");
-}
-push @generated_exts, 'glo', 'gls', 'glg', 'acn', 'acr', 'alg', 'slo', 'sls', 'slg', 'nlo', 'nls', 'nlg', 'ist';
-$max_repeat = 6;
-"""
-_LATEXMKRC_PATH: Optional[Path] = None
-
-
-def _server_latexmkrc() -> Path:
-    """Writes the server rc once per process (outside every job directory) and returns it."""
-    global _LATEXMKRC_PATH
-    if _LATEXMKRC_PATH is not None and _LATEXMKRC_PATH.is_file():
-        return _LATEXMKRC_PATH
-    import hashlib
-    digest = hashlib.sha1(_SERVER_LATEXMKRC.encode()).hexdigest()[:12]
-    path = Path(tempfile.gettempdir()) / f"overbranch-latexmkrc-{os.getuid() if hasattr(os, 'getuid') else 0}-{digest}"
-    if not path.is_file():
-        tmp = path.with_suffix(".tmp%d" % os.getpid())
-        tmp.write_text(_SERVER_LATEXMKRC, encoding="utf-8")
-        os.replace(tmp, path)
-    _LATEXMKRC_PATH = path
-    return path
+_SERVER_LATEXMKRC_PATH = Path(__file__).with_name("latexmkrc")
 
 
 # Tools latexmk drives through the server rc but a direct engine run never invokes.
@@ -174,7 +141,7 @@ def _latexmk_command(engine_bin: str, main_rel: str, *, jobname: str, synctex: b
     shell-escape is kept (no -shell-escape). ``-usepretex`` raises \errorcontextlines
     without adding a line to the document, as the direct engine path does.
     """
-    cmd = ["latexmk", "-norc", "-r", str(_server_latexmkrc()), "-cd", "-f",
+    cmd = ["latexmk", "-norc", "-r", str(_SERVER_LATEXMKRC_PATH), "-cd", "-f",
            "-interaction=nonstopmode", "-file-line-error"]
     if synctex:
         cmd.append("-synctex=1")
