@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuCheckboxItem,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
@@ -32,6 +33,14 @@ interface CompileSplitButtonProps {
   busy?: boolean;
   engine: TexEngine;
   onEngineChange: (engine: TexEngine) => void;
+  compiler?: {
+    target: "server" | "browser";
+    onTargetChange: (target: "server" | "browser") => void;
+    onShowLog?: () => void;
+    onManage: () => void;
+    onCancel: () => void;
+    progress: string;
+  };
   /** Hide the "Compile" label below the `xs` breakpoint (compact header). */
   compact?: boolean;
   className?: string;
@@ -48,6 +57,7 @@ export function CompileSplitButton({
   busy = false,
   engine,
   onEngineChange,
+  compiler,
   compact = false,
   className,
 }: CompileSplitButtonProps) {
@@ -64,7 +74,7 @@ export function CompileSplitButton({
         title={
           isCompiling && busy
             ? "Server busy: queued behind other compiles, retrying shortly"
-            : `Compile TeX with ${engine} (Ctrl+Enter / Cmd+Enter)`
+            : compiler?.progress || `Compile with ${engine}${compiler ? (compiler.target === "browser" ? " in the browser" : " on the server") : ""} (Ctrl+Enter / Cmd+Enter)`
         }
         aria-busy={isCompiling || undefined}
       >
@@ -74,9 +84,14 @@ export function CompileSplitButton({
           <Play className="size-3.5 fill-current" />
         )}
         <span className={compact ? "hidden xs:inline text-xs" : undefined}>
-          {isCompiling && busy ? "Queued\u2026" : "Compile"}
+          {isCompiling && busy ? "Queued…" : compiler?.target === "browser" ? "Compile in browser" : "Compile"}
         </span>
       </Button>
+      {isCompiling && compiler?.target === "browser" && (
+        <Button size="sm" variant="ghost" className="h-8 rounded-none px-2" onClick={compiler.onCancel}>
+          Cancel
+        </Button>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild disabled={isCompiling}>
           <button
@@ -90,6 +105,24 @@ export function CompileSplitButton({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-[10rem] border-ob-line bg-ob-card text-ob-text font-mono">
+          {compiler && (
+            <>
+              <DropdownMenuLabel className="text-[11px] font-normal text-ob-muted">Compile using</DropdownMenuLabel>
+              <DropdownMenuCheckboxItem checked={compiler.target === "server"} onCheckedChange={() => compiler.onTargetChange("server")}>
+                Server
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem checked={compiler.target === "browser"} onCheckedChange={() => compiler.onTargetChange("browser")}>
+                Browser
+              </DropdownMenuCheckboxItem>
+              {compiler.onShowLog && (
+                <DropdownMenuItem onSelect={compiler.onShowLog}>Browser compilation log</DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={compiler.onManage}>
+                Browser TeX environment
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuLabel className="text-[11px] font-normal text-ob-muted">
             TeX engine
           </DropdownMenuLabel>
