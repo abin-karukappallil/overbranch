@@ -123,6 +123,7 @@ from routes.agent_routes import router as agent_router
 from routes.collab_routes import router as collab_router
 from routes import project_import
 from routes import project_export
+from routes import compile_assets
 
 app.include_router(project_storage.router)
 app.include_router(template_service.router)
@@ -132,6 +133,8 @@ app.include_router(agent_router)
 app.include_router(collab_router)
 app.include_router(project_import.router, prefix='/api/projects')
 app.include_router(project_export.router, prefix='/api/projects')
+app.include_router(compile_assets.router, prefix='/api/projects')
+app.include_router(compile_assets.package_router, prefix='/api/browser-tex')
 
 
 class FileAsset(BaseModel):
@@ -143,7 +146,7 @@ class CompileRequest(BaseModel):
     latex_code: str = ""
     latex: str = ""
     project_id: str = ""
-    engine: str = "latexmk"
+    engine: str = "pdflatex"
     images: Optional[List[FileAsset]] = []
     files: Optional[List[FileAsset]] = []
     # Project compile from the editor: the path of the file open in the editor and

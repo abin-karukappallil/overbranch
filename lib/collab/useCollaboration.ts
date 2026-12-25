@@ -88,6 +88,8 @@ export interface CollabSession {
   redo: () => boolean;
   /** Current CRDT text for the active file, or null when unbound. */
   getText: () => string | null;
+  /** Loaded file texts in the current room, including the latest sibling edits. */
+  getLoadedTexts: () => Map<string, string>;
   /** Reconnect now (used by the "Reconnecting" indicator's retry affordance). */
   reconnect: () => void;
 }
@@ -601,6 +603,18 @@ export function useCollaboration(options: UseCollaborationOptions): CollabSessio
     return doc.getText(FILE_PREFIX + filePathRef.current).toString();
   }, []);
 
+  const getLoadedTexts = useCallback(() => {
+    const texts = new Map<string, string>();
+    const doc = docRef.current;
+    if (!doc) return texts;
+    doc.getMap(META_ROOT).forEach((value, key) => {
+      if (value !== true || !key.startsWith("loaded:")) return;
+      const path = key.slice("loaded:".length);
+      texts.set(path, doc.getText(FILE_PREFIX + path).toString());
+    });
+    return texts;
+  }, []);
+
   const reconnect = useCallback(() => {
     const provider = providerRef.current;
     if (!provider) return;
@@ -634,6 +648,7 @@ export function useCollaboration(options: UseCollaborationOptions): CollabSessio
     undo,
     redo,
     getText,
+    getLoadedTexts,
     reconnect,
   };
 }

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+/usr/lib/kw/rc
+exec /usr/bin/kwbox tty serve
