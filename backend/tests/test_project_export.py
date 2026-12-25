@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 import compiler
 import project_storage
 from auth import get_current_user_or_guest
+from routes import compile_assets as ca
 from routes import project_export as pe
 from routes import project_import as pi
 
@@ -80,9 +81,12 @@ def env(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(pi.router, prefix="/api/projects")
     app.include_router(pe.router, prefix="/api/projects")
+    app.include_router(ca.router, prefix="/api/projects")
+    monkeypatch.setattr(ca, "get_supabase_client", lambda: sb)
     app.dependency_overrides[get_current_user_or_guest] = lambda: caller
     app.dependency_overrides[pi._rate_limit] = lambda: None
     app.dependency_overrides[pe._rate_limit] = lambda: None
+    app.dependency_overrides[ca.limit] = lambda: None
     return type("Env", (), {"base": base, "sb": sb, "caller": caller, "client": TestClient(app)})()
 
 
@@ -309,3 +313,77 @@ def test_safe_name():
     assert pe.safe_name("a/b\\c:d") == "a_b_c_d"
     assert pe.safe_name("  .. ") == "project"
     assert pe.safe_name("Résumé 日本") == "Résumé 日本"
+
+
+def test_browser_compile_asset_delta_preserves_project_inputs(env, monkeypatch):
+    root = make_project(env, "browser-test", {
+        "thesis/main.tex": DOC,
+        "thesis/figures/diagram.png": b"\x89PNG\x00\x9d",
+        "thesis/main.aux": "Generated auxiliary data.",
+        "thesis/index.ist": "User-provided makeindex style.",
+        ".build/main.pdf": b"Server-generated preview.",
+    })
+    monkeypatch.setattr(compiler, "find_matched_template_roots", lambda _: [])
+    root.joinpath(project_storage.MAIN_MARKER).write_text("thesis/main.tex")
+    env.sb.tables["latex_documents"].extend([
+        {"project_id": "browser-test", "file_path": "refs.bib", "raw_code": "@book{db}"},
+        {"project_id": "browser-test", "file_path": "missing.png", "raw_code": "[Binary Asset: missing.png]"},
+    ])
+    url = "/api/projects/browser-test/compile-assets"
+    response = env.client.get(url)
+    manifest = response.json()
+    assert manifest["main"] == "thesis/main.tex"
+    assert [asset["path"] for asset in manifest["files"]] == [
+        "refs.bib", "thesis/figures/diagram.png", "thesis/index.ist", "thesis/main.tex",
+    ]
+    assert env.client.get(url, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
+
+    response = env.client.post(url, json={
+        "revision": manifest["revision"], "paths": ["thesis/figures/diagram.png", "refs.bib"],
+    })
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert sorted(archive.namelist()) == ["refs.bib", "thesis/figures/diagram.png"]
+        assert archive.read("thesis/figures/diagram.png") == b"\x89PNG\x00\x9d"
+        assert archive.read("refs.bib") == b"@book{db}"
+
+    root.joinpath("thesis/main.tex").write_text(DOC + "% Changed")
+    assert env.client.post(url, json={
+        "revision": manifest["revision"], "paths": ["thesis/main.tex"],
+    }).status_code == 409
+
+
+def test_browser_compile_assets_require_membership_for_manifest_and_bytes(env):
+    make_project(env, "private-test", {"main.tex": DOC})
+    url = "/api/projects/private-test/compile-assets"
+    revision = env.client.get(url).json()["revision"]
+
+    env.caller["user_id"] = "stranger"
+    assert env.client.get(url).status_code == 403
+    assert env.client.post(url, json={"revision": revision, "paths": ["main.tex"]}).status_code == 403
+
+    env.sb.tables["project_members"].append(
+        {"project_id": "private-test", "user_id": "stranger", "role": "Viewer"}
+    )
+    assert env.client.get(url).status_code == 200
+    assert env.client.post(url, json={"revision": revision, "paths": ["../main.tex"]}).status_code == 409
+
+
+def test_browser_tex_packages_only_serve_distribution_files(tmp_path, monkeypatch):
+    tree = tmp_path / "texmf-dist" / "tex"
+    tree.mkdir(parents=True)
+    package = tree / "changepage.sty"
+    package.write_bytes(b"TeX package contents")
+    local = tmp_path / "local.sty"
+    local.write_bytes(b"Local package contents")
+    tex_files = {"changepage.sty": str(package), "local.sty": str(local)}
+    monkeypatch.setattr(ca, "_tex_dist", lambda: tree)
+    monkeypatch.setattr(ca, "_kpsewhich", lambda name: tex_files[name])
+    app = FastAPI()
+    app.include_router(ca.package_router, prefix="/api/browser-tex")
+    client = TestClient(app)
+
+    url = "/api/browser-tex/packages/"
+    assert client.get(url + "changepage.sty").content == package.read_bytes()
+    assert client.get(url + "local.sty").status_code == 404
+    assert client.get(url + "texmf.cnf").status_code == 404
