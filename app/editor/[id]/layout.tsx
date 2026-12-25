@@ -1,5 +1,6 @@
 import React from "react";
 import type { Metadata } from "next";
+import { BrowserTexIsolation } from "./BrowserTexIsolation";
 
 export const metadata: Metadata = {
   title: "Editor",
@@ -11,5 +12,5 @@ export default function EditorLayout({
 }: {
   children: React.ReactNode;
 }) {
-  return <React.Fragment>{children}</React.Fragment>;
+  return <React.Fragment><BrowserTexIsolation />{children}</React.Fragment>;
 }
