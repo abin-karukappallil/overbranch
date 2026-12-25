@@ -26,11 +26,13 @@ export function clearCachedSession(): void {
 
 /**
  * Asks Better Auth for the current session, bypassing nothing but remembering the result.
- * Never throws; returns the token in use (fresh, else cached) or null.
+ * Returns the active or cached token, or null. A caller's abort is propagated.
  */
-export async function refreshSession(): Promise<string | null> {
+export async function refreshSession(signal?: AbortSignal): Promise<string | null> {
+  signal?.throwIfAborted();
   try {
-    const sessionRes = await authClient.getSession();
+    const sessionRes = await authClient.getSession({ fetchOptions: { signal } });
+    signal?.throwIfAborted();
     const token = sessionRes?.data?.session?.token;
     const userId = sessionRes?.data?.user?.id;
     if (token) {
@@ -45,17 +47,18 @@ export async function refreshSession(): Promise<string | null> {
   } catch {
     // Non-fatal: fall back to the cached session below.
   }
+  signal?.throwIfAborted();
   return cachedToken;
 }
 
 /**
  * Returns authorization headers including Bearer token, user ID, and guest token.
  */
-export async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getAuthHeaders(signal?: AbortSignal): Promise<Record<string, string>> {
   const headers: Record<string, string> = {};
 
   // 1. Better-Auth active session, falling back to the last good one.
-  await refreshSession();
+  await refreshSession(signal);
   if (cachedToken) headers["Authorization"] = `Bearer ${cachedToken}`;
   if (cachedUserId) headers["X-User-Id"] = cachedUserId;
 
@@ -91,7 +94,7 @@ export async function authFetch(
   input: RequestInfo | URL,
   init?: RequestInit
 ): Promise<Response> {
-  const authHeaders = await getAuthHeaders();
+  const authHeaders = await getAuthHeaders(init?.signal ?? undefined);
   const mergedHeaders = new Headers(init?.headers || {});
 
   for (const [key, value] of Object.entries(authHeaders)) {
