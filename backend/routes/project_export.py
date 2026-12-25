@@ -138,18 +138,20 @@ def _clean_rel(rel: str) -> Optional[str]:
     return PurePosixPath(*parts).as_posix()
 
 
-def _db_rows(sb, project_id: str) -> List[Dict[str, Any]]:
+def _db_rows(sb, project_id: str, *, strict=False) -> List[Dict[str, Any]]:
     if sb is None:
         return []
     try:
         res = sb.table("latex_documents").select("file_path, raw_code").eq("project_id", project_id).execute()
         return list(res.data or [])
     except Exception as e:
+        if strict:
+            raise
         logger.warning("export: latex_documents query for %s failed: %s", project_id, e)
         return []
 
 
-def _template_extras(existing: Dict[str, Any], text_by_rel: Dict[str, str]) -> List[Tuple[str, Path]]:
+def _template_extras(existing: Dict[str, Any], text_by_rel: Dict[str, str], *, compile_assets=False) -> List[Tuple[str, Path]]:
     """
     Template assets the compiler would inject for this project and the project does not
     already hold: [(project-relative path, source file)].
@@ -164,20 +166,20 @@ def _template_extras(existing: Dict[str, Any], text_by_rel: Dict[str, str]) -> L
     out: List[Tuple[str, Path]] = []
     for root in roots:
         for f in sorted(root.rglob("*")):
-            if not f.is_file() or f.name in _TEMPLATE_SKIP_NAMES:
+            if f.is_symlink() or not f.is_file() or f.name in _TEMPLATE_SKIP_NAMES:
                 continue
             rel = f.relative_to(root).as_posix()
             if rel == "main.tex" or rel in existing or _is_noise(rel):
                 continue
-            if f.suffix.lower() not in _TEMPLATE_STYLE_EXTS and f.name not in corpus and f.stem not in corpus:
+            if not compile_assets and f.suffix.lower() not in _TEMPLATE_STYLE_EXTS and f.name not in corpus and f.stem not in corpus:
                 continue  # an image / chapter of the template the project never mentions
             existing[rel] = f
             out.append((rel, f))
     return out
 
 
-def add_project_to_zip(zf: zipfile.ZipFile, project_id: str, top: str, sb=None) -> int:
-    """Writes one project into ``zf`` under the folder ``top``. Returns the number of files."""
+def project_files(project_id: str, sb=None, *, compile_assets=False):
+    """Resolve project files from disk, database and built-in templates."""
     disk: Dict[str, Path] = {}
     root = project_storage.project_dir(project_id)
     if root.is_dir():
@@ -185,14 +187,14 @@ def add_project_to_zip(zf: zipfile.ZipFile, project_id: str, top: str, sb=None) 
             if path.is_symlink() or not path.is_file():
                 continue
             rel = _clean_rel(path.relative_to(root).as_posix())
-            if rel is None or _is_noise(rel):
+            if rel is None or _is_noise(rel) or (compile_assets and not _compile_input(rel)):
                 continue
             disk[rel] = path
 
     db_text: Dict[str, str] = {}
-    for row in _db_rows(sb, project_id):
+    for row in _db_rows(sb, project_id, strict=compile_assets):
         rel = _clean_rel(row.get("file_path") or "")
-        if rel is None or rel in disk or _is_noise(rel):
+        if rel is None or rel in disk or _is_noise(rel) or (compile_assets and not _compile_input(rel)):
             continue
         code = row.get("raw_code")
         if code is None:
@@ -209,10 +211,22 @@ def add_project_to_zip(zf: zipfile.ZipFile, project_id: str, top: str, sb=None) 
             except OSError:
                 pass
     known: Dict[str, Any] = {**disk, **db_text}
-    extras = _template_extras(known, text_by_rel)
+    extras = _template_extras(known, text_by_rel, compile_assets=compile_assets)
+    return {**disk, **dict(extras)}, db_text
 
+
+def _compile_input(rel: str) -> bool:
+    if rel.startswith(".build/"):
+        return False
+    # An index style can be authored by the project even though TeX can generate it.
+    return rel.lower().endswith(".ist") or not project_storage.is_auxiliary_file(rel)
+
+
+def add_project_to_zip(zf: zipfile.ZipFile, project_id: str, top: str, sb=None) -> int:
+    """Writes one project into ``zf`` under the folder ``top``. Returns the number of files."""
+    disk, db_text = project_files(project_id, sb)
     count = 0
-    for rel, path in {**disk, **dict(extras)}.items():
+    for rel, path in disk.items():
         method = zipfile.ZIP_STORED if path.suffix.lower() in _COMPRESSED_EXTS else zipfile.ZIP_DEFLATED
         try:
             zf.write(path, f"{top}/{rel}", compress_type=method)
