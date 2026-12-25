@@ -20,3 +20,6 @@ backend/bench/editable
 .env
 .env.*
 !.env.example
+
+# Host browser TeX artifacts independently of the application image
+public/browser-tex/runtime/
