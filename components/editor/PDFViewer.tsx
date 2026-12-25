@@ -27,7 +27,7 @@ import {
   type PDFSelectionAnchor,
   type PDFViewerViewState,
 } from "@/components/extend/pdf-viewer";
-import { trpcClient } from "@/trpc/client";
+import type { SourcePosition, SyncPoint } from "@/lib/browser-tex/client";
 import { writeStoredView } from "@/lib/pdf-view-state";
 
 export interface PDFViewerRefHandle {
@@ -42,7 +42,7 @@ export interface PDFViewerRefHandle {
 }
 
 interface PDFViewerProps {
-  pdfBase64: string | null;
+  pdf: string | Blob | null;
   isCompiling: boolean;
   onRecompile: () => void;
   onAskAiToFix?: (errorLog: string) => void;
@@ -57,6 +57,7 @@ interface PDFViewerProps {
    */
   viewMemoryRef?: React.MutableRefObject<PDFViewerViewState>;
   onReverseSync?: (file: string, line: number, column: number) => void;
+  resolveSync?: (point: SyncPoint) => Promise<SourcePosition | null>;
   onTextSelected?: (text: string, anchor?: PDFSelectionAnchor) => void;
   onEnterPresentation?: () => void;
 }
@@ -82,7 +83,7 @@ export function pdfDownloadFileName(projectName?: string | null): string {
 export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
   function PDFViewer(
     {
-      pdfBase64,
+      pdf,
       isCompiling,
       onRecompile,
       onAskAiToFix,
@@ -91,6 +92,7 @@ export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
       projectName,
       viewMemoryRef,
       onReverseSync,
+      resolveSync,
       onTextSelected,
       onEnterPresentation,
     },
@@ -151,24 +153,17 @@ export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
       return () => window.removeEventListener("resize", checkMobile);
     }, []);
 
-    // Convert Base64 string to Blob URL
     useEffect(() => {
-      if (!pdfBase64) {
+      if (!pdf) {
         setBlobUrl(null);
         return;
       }
 
       try {
-        const cleanBase64 = pdfBase64
-          .replace(/^data:application\/pdf;base64,/, "")
-          .trim();
-        const binaryString = atob(cleanBase64);
-        const len = binaryString.length;
-        const bytes = new Uint8Array(len);
-        for (let i = 0; i < len; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
-        const blob = new Blob([bytes], { type: "application/pdf" });
+        const blob = typeof pdf === "string"
+          ? new Blob([Uint8Array.from(atob(pdf.replace(/^data:application\/pdf;base64,/, "").trim()),
+            (char) => char.charCodeAt(0))], { type: "application/pdf" })
+          : pdf;
         const url = URL.createObjectURL(blob);
         // Read where the reader was BEFORE the new document replaces it; the
         // viewer lands back there once the recompiled PDF has loaded.
@@ -182,7 +177,7 @@ export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
         console.error("PDF Blob creation error:", err);
         toast.error("Failed to render PDF preview.");
       }
-    }, [pdfBase64]);
+    }, [pdf]);
 
     // Track user manual scrolling to suppress auto-scroll interruption
     useEffect(() => {
@@ -263,8 +258,7 @@ export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
         const ptY = clickY / (scale || 1.0);
 
         try {
-          const data = await trpcClient.synctex.backward.mutate({
-            projectId: projectId || undefined,
+          const data = await resolveSync?.({
             page: pageNumber,
             x: ptX,
             y: ptY,
@@ -277,7 +271,7 @@ export const PDFViewer = forwardRef<PDFViewerRefHandle, PDFViewerProps>(
           // Graceful handling without intrusive error toast in PDF section
         }
       },
-      [projectId, onReverseSync]
+      [resolveSync, onReverseSync]
     );
 
     // Pointer-down of a potential plain click, resolved on pointer-up.
