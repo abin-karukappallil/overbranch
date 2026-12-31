@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import {modelRequest,requestCompletion,trackSearch} from "../../public/browser-codex/search.mjs";
 import {idleWatchdog,readCompletion} from "../../public/browser-codex/completion.mjs";
 
-test("web search is always available and does not change the original request",()=>{
+test("web search is opt-in and does not change the original request",()=>{
   const payload = {instructions:"Edit",input:[{role:"user",content:"Find a paper"}]};
-  const enabled = modelRequest("test",payload);
+  const defaults = modelRequest("test",payload);
+  assert.equal(defaults.tools,undefined);
+  assert.equal(defaults.reasoning.effort,"high");
+  const enabled = modelRequest("test",payload,undefined,true);
+  assert.equal(enabled.reasoning.effort,"high");
   assert.deepEqual(enabled.tools,[{type:"web_search",external_web_access:true,search_context_size:"low"}]);
   assert.equal(enabled.max_tool_calls,1);
   assert.equal(enabled.store,false);
@@ -80,16 +84,16 @@ test("silent connections are aborted after three minutes",t=>{
 test("a multi-step edit reuses research only within the current prompt",()=>{
   const payload = {input:[{role:"user",content:"Create a presentation"}]};
   const previous = {searched:true,sources:[{url:"https://example.org/",title:"Example"}]};
-  const steps = [undefined,previous,previous,previous].map(prior=>modelRequest("test",payload,prior));
+  const steps = [undefined,previous,previous,previous].map(prior=>modelRequest("test",payload,prior,true));
   assert.equal(steps.filter(body=>body.tools).length,1);
   assert.match(steps[1].input.at(-1).content,/https:\/\/example.org/);
   assert.equal(payload.input.length,1);
-  assert.ok(modelRequest("test",payload,{searched:false,sources:[]}).tools);
+  assert.ok(modelRequest("test",payload,{searched:false,sources:[]},true).tools);
 });
 
 test("an endpoint rejecting optional fields still gets automatic search",async()=>{
   const calls = [];
-  const data = {model:"test",payload:{input:[]}};
+  const data = {model:"test",payload:{input:[]},webSearch:true};
   const request = async (_,init)=>{
     calls.push(JSON.parse(init.body));
     return new Response(null,{status:calls.length===1?400:200});

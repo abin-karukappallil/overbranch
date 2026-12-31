@@ -108,6 +108,7 @@ import { OverBranchLogo } from "@/components/ui/OverBranchLogo";
 import { ChatModeToggle, type ChatMode } from "@/components/editor/ChatModeToggle";
 import { EditHistoryStore, type EditHistory } from "@/lib/EditHistoryStore";
 import { ChatMessageContent } from "@/components/editor/ChatMessageContent";
+import { ChatGPTLogo } from "./ChatGPTLogo";
 import { WebSearchSwitch, useWebSearchPreference } from "./WebSearchSwitch";
 import { AgentReasoningWindow } from "@/components/editor/AgentReasoningWindow";
 import { computeContentHash, getCachedDocumentChunks, setCachedDocumentChunks } from "@/lib/IndexedDBEmbeddingCache";
@@ -1049,17 +1050,34 @@ export function EditorLayout({
   const searchSwitch = codex.status === "ready" && activeModelName.startsWith("chatgpt:") && (
     <WebSearchSwitch {...webSearch} disabled={isAgentThinking} />
   );
-  const editorModels = codex.enabled ? [{
+  const editorModels = codex.enabled && codex.models.length ? [{
     name: "ChatGPT",
-    models: codex.models.length
-      ? [...codex.models.map(id => ({id: "chatgpt:" + id, label: "ChatGPT · " + id})),
-         {id: "connect-chatgpt", label: "Manage ChatGPT connection"}]
-      : [{id: "connect-chatgpt", label: "Connect ChatGPT"}],
+    models: [
+      ...codex.models.map(id => ({id: "chatgpt:" + id, label: "ChatGPT · " + id})),
+      {id: "manage-chatgpt", label: "Manage ChatGPT connection"},
+    ],
   }, ...availableModels] : availableModels;
+  const disconnectChatGPT = () => {
+    void codex.disconnect();
+    if (activeModelName.startsWith("chatgpt:")) setActiveModelName("");
+  };
   const selectEditorModel = (id: string) => {
-    if (id === "connect-chatgpt") setIsApiSettingsOpen(true);
+    if (id === "manage-chatgpt") setIsApiSettingsOpen(true);
     else setActiveModelName(id);
   };
+  const connected = codex.status === "ready";
+  const connectionButton = codex.enabled && (
+    <button
+      type="button"
+      disabled={isAgentThinking}
+      onClick={connected ? disconnectChatGPT : () => setIsApiSettingsOpen(true)}
+      className="flex h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-ob-line bg-ob-card text-xs font-medium text-ob-text transition-colors hover:bg-ob-raised disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <ChatGPTLogo />
+      {connected ? "Disconnect ChatGPT" : codex.status === "offline" || codex.status === "failed"
+        ? "Connect ChatGPT" : "Continue ChatGPT sign-in"}
+    </button>
+  );
   const browserTex = useBrowserTex(projectId, collabUser?.id);
   useEffect(() => {
     setCompiledPdf(null);
@@ -4071,6 +4089,7 @@ export function EditorLayout({
                       />
                     </div>
                   </div>
+                  {connectionButton}
                   {searchSwitch}
                 </div>
 
@@ -4387,6 +4406,7 @@ export function EditorLayout({
                 />
               </div>
             </div>
+            {connectionButton}
             {searchSwitch}
           </div>
 
@@ -4566,10 +4586,7 @@ export function EditorLayout({
       )}
 
       {isApiSettingsOpen && (
-        <ApiSettingsModal codex={codex} onDisconnect={() => {
-          void codex.disconnect();
-          if (activeModelName.startsWith("chatgpt:")) setActiveModelName("");
-        }} onClose={() => setIsApiSettingsOpen(false)} />
+        <ApiSettingsModal codex={codex} onDisconnect={disconnectChatGPT} onClose={() => setIsApiSettingsOpen(false)} />
       )}
 
       {browserTex.enabled && !browserTex.packageProgress && browserTex.logOpen && browserTex.report && (
