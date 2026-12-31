@@ -9,6 +9,7 @@ services:
       args:
         TEX_BASE: ${TEX_BASE:-texlive-base}
         NEXT_PUBLIC_GA_ID: ${NEXT_PUBLIC_GA_ID:-}
+        ENABLE_CHATGPT_CONNECT: ${ENABLE_CHATGPT_CONNECT:-false}
         NEXT_PUBLIC_BROWSER_TEX_ENABLED: ${NEXT_PUBLIC_BROWSER_TEX_ENABLED:-false}
         NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL: ${NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL:-}
     container_name: overbranch
