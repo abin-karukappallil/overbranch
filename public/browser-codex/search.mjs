@@ -1,5 +1,5 @@
-export function modelRequest(model, payload, previousSearch, webSearch = true) {
-  const body = {model, input:payload.input, instructions:payload.instructions, stream:true, store:false};
+export function modelRequest(model, payload, previousSearch, webSearch = false) {
+  const body = {model, input:payload.input, instructions:payload.instructions, stream:true, store:false, reasoning:{effort:"high"}};
   if (!webSearch) {
     body.instructions = (body.instructions || "") + "\nWeb search is disabled. Use the supplied material and editor tools. Do not claim to have checked live sources. State when verification would require web search.";
     return body;
