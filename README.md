@@ -77,9 +77,12 @@ The workflow fetches the organization repository's `main` branch on the VM and r
 | **Web Workspace** | `http://localhost:3000` |
 | **FastAPI Engine** | `http://localhost:8000` |
 
-Configure the primary model and optional fallback in `.env`. Both endpoints use
-OpenAI-compatible chat completions. Each endpoint has its own base URL, API key,
-and model name:
+Configure the primary model and optional fallback in `.env`. The primary uses
+the OpenAI Responses API (`POST /responses`). The optional fallback uses Chat
+Completions (`POST /chat/completions`). Supply each API root including its version
+prefix. The SDK appends the endpoint path. ChatGPT Connect uses the browser
+proxy’s `/v1/responses` endpoint and stays outside the server fallback chain.
+Both Responses paths send `store: false` and include history on each request.
 
 ```dotenv
 LLM_BASE_URL="https://primary.example/v1"
@@ -99,7 +102,7 @@ to control this budget, including the initial request. Retries wait 1, 2, 4, and
 8 seconds and stop immediately on cancellation. Each new call gets this budget,
 including diagram generation; cooldown cannot skip it. `LLM_CHAIN_CYCLES` defaults
 to one pass and enables additional passes when increased.
-The editor loads only the configured models from the backend. Requests always try
+The editor also lists models discovered through ChatGPT Connect. Server requests try
 the primary first, even if the client sends a previous fallback model name. These
 settings stay on the server.
 Replace previous AI settings with the six variables above; earlier variable names
