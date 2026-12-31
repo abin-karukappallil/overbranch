@@ -1,5 +1,6 @@
 "use client";
 
+import { ChatGPTLogo } from "./ChatGPTLogo";
 import React, { useState, useEffect } from "react";
 import { X, Key, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,35 @@ interface ApiSettingsModalProps {
   codex: ReturnType<typeof import("./useBrowserCodex").useBrowserCodex>;
   onDisconnect: () => void;
   onClose: () => void;
+}
+
+function CopyCodeButton({ code }: { code: string }) {
+  const [status, setStatus] = useState<"idle" | "copying" | "copied" | "failed">("idle");
+
+  useEffect(() => {
+    if (status !== "copied") return;
+    const timer = window.setTimeout(() => setStatus("idle"), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  async function copyCode() {
+    setStatus("copying");
+    try {
+      await navigator.clipboard.writeText(code);
+      setStatus("copied");
+    } catch {
+      setStatus("failed");
+    }
+  }
+
+  return (
+    <button type="button" onClick={copyCode} disabled={status === "copying"}
+      aria-live="polite" className="inline-flex items-center gap-1 underline">
+      {status === "copied" ? <><Check aria-hidden="true" className="size-3.5" />Copied</>
+        : status === "failed" ? "Copy failed. Retry"
+        : status === "copying" ? "Copying…" : "Copy code"}
+    </button>
+  );
 }
 
 function ConnectionProgress({step,label,loaded,total}: ApiSettingsModalProps["codex"]["setup"]) {
@@ -101,7 +131,7 @@ export function ApiSettingsModal({ onClose, codex, onDisconnect }: ApiSettingsMo
                   <p>Enter this code on OpenAI’s site. Never share it with anyone.</p>
                   <div className="flex items-center gap-3">
                     <code className="text-lg text-white">{codex.challenge.code}</code>
-                    <button type="button" className="underline" onClick={() => void navigator.clipboard.writeText(codex.challenge!.code)}>Copy code</button>
+                    <CopyCodeButton key={codex.challenge.code} code={codex.challenge.code} />
                   </div>
                   <a className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white" href={codex.challenge.url} target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>
                   <p role="status">Enable device code login in ChatGPT security settings if prompted.</p>
@@ -110,8 +140,8 @@ export function ApiSettingsModal({ onClose, codex, onDisconnect }: ApiSettingsMo
               {codex.notice && <p role="status">{codex.notice}</p>}
               {codex.status === "retryLogin" && <Button onClick={codex.retryLogin} className="mr-2" size="sm">Retry sign-in</Button>}
               {["offline","failed"].includes(codex.status) ?
-                <Button onClick={() => codex.connect()} size="sm">{codex.status === "failed" ? "Retry" : "Connect ChatGPT"}</Button> :
-                <Button onClick={onDisconnect} size="sm" variant="outline">{codex.status === "ready" ? "Disconnect" : "Cancel"}</Button>}
+                <Button onClick={() => codex.connect()} size="sm"><ChatGPTLogo />{codex.status === "failed" ? "Retry" : "Connect ChatGPT"}</Button> :
+                <Button onClick={onDisconnect} size="sm" variant="outline">{codex.status === "ready" ? <><ChatGPTLogo />Disconnect ChatGPT</> : "Cancel"}</Button>}
               {codex.status === "failed" && <>
                 <button type="button" className="ml-3 underline" onClick={() => codex.connect(false,true)}>Sign in again</button>
                 <button type="button" className="ml-3 underline" onClick={onDisconnect}>Forget connection</button>
