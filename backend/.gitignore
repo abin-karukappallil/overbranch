@@ -10,7 +10,9 @@ ENV/
 
 # Testing cache & tests folder
 .pytest_cache/
-tests/
+!tests/
+tests/*
+!tests/test_browser_codex.py
 
 # Local configuration & scratch
 .env
