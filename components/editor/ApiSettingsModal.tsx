@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 interface ApiSettingsModalProps {
+  codex: ReturnType<typeof import("./useBrowserCodex").useBrowserCodex>;
+  onDisconnect: () => void;
   onClose: () => void;
 }
 
-export function ApiSettingsModal({ onClose }: ApiSettingsModalProps) {
+export function ApiSettingsModal({ onClose, codex, onDisconnect }: ApiSettingsModalProps) {
   const [keys, setKeys] = useState({
     primary: "",
     fallback: "",
@@ -38,7 +40,7 @@ export function ApiSettingsModal({ onClose }: ApiSettingsModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 font-sans animate-in fade-in">
-      <div className="w-full max-w-md bg-[#141519] border border-[#282A30] rounded-xl shadow-2xl overflow-hidden flex flex-col">
+      <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-[#141519] border border-[#282A30] rounded-xl shadow-2xl overflow-hidden flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-[#282A30] bg-[#1A1C22]">
           <div className="flex items-center gap-2">
@@ -55,6 +57,33 @@ export function ApiSettingsModal({ onClose }: ApiSettingsModalProps) {
 
         {/* Content Body */}
         <div className="p-4 space-y-4 text-xs">
+          {codex.enabled && (
+            <section className="space-y-3 border-b border-[#282A30] pb-4">
+              <h4 className="text-sm font-semibold text-white">ChatGPT · Experimental</h4>
+              <p className="leading-5 text-[#bbb]">
+                Use your Codex allowance for Ask and Edit. Overbranch processes the agent conversation.
+                Credentials stay in this browser. First setup downloads about 145 MB.
+              </p>
+              {codex.status === "starting" && <p role="status">Starting Linux and connecting…</p>}
+              {codex.status === "ready" && <p role="status" className="text-emerald-400">Connected · {codex.models.length} models</p>}
+              {codex.challenge && (
+                <div className="space-y-2">
+                  <p>Enter this code on OpenAI’s site. Never share it with anyone.</p>
+                  <div className="flex items-center gap-3">
+                    <code className="text-lg text-white">{codex.challenge.code}</code>
+                    <button type="button" className="underline" onClick={() => void navigator.clipboard.writeText(codex.challenge!.code)}>Copy code</button>
+                  </div>
+                  <a className="inline-block rounded-lg bg-emerald-600 px-4 py-2 text-white" href={codex.challenge.url} target="_blank" rel="noopener noreferrer">Open OpenAI sign-in ↗</a>
+                  <p role="status">Waiting for approval. Enable device code login in ChatGPT security settings if prompted.</p>
+                </div>
+              )}
+              {codex.notice && <p role="status">{codex.notice}</p>}
+              {["offline","failed"].includes(codex.status) ?
+                <Button onClick={() => codex.connect()} size="sm">Connect ChatGPT</Button> :
+                <Button onClick={onDisconnect} size="sm" variant="outline">{codex.status === "ready" ? "Disconnect" : "Cancel"}</Button>}
+              {codex.status === "failed" && <button className="ml-3 underline" onClick={onDisconnect}>Forget connection</button>}
+            </section>
+          )}
           <p className="text-[#9E9E9E]">
             Optional keys for the configured primary and fallback endpoints. Saved in this browser and used for chat requests.
           </p>
