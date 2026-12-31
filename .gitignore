@@ -73,3 +73,4 @@ backend/providers/__pycache__/
 *.pyc
 /.vscode
 
+/public/browser-codex/runtime/
