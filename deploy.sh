@@ -72,10 +72,19 @@ echo ""
 echo "══════════════════════════════════════════"
 echo "  Step 2: Build app image"
 echo "══════════════════════════════════════════"
-# Public (browser-visible) build values: .env is not in the image context, so pass the one
-# that has no sensible default. Everything else defaults to the production URLs.
-GA_ID="${NEXT_PUBLIC_GA_ID:-$(grep -E '^NEXT_PUBLIC_GA_ID=' .env 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"')}"
-docker build --build-arg "TEX_BASE=$TEX_IMAGE" --build-arg "NEXT_PUBLIC_GA_ID=$GA_ID" \
+# Pass only public build settings. Exported values take precedence over .env.
+build_args=(--build-arg "TEX_BASE=$TEX_IMAGE")
+for key in NEXT_PUBLIC_GA_ID ENABLE_CHATGPT_CONNECT NEXT_PUBLIC_BROWSER_TEX_ENABLED NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL; do
+  value="${!key-}"
+  if [[ -z "$value" && -f .env ]]; then
+    value=$(sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" .env | tail -1)
+    value=$(printf '%s' "$value" | sed -E "s/[[:space:]]+#.*$//;s/[[:space:]]+$//;s/^[\"']//;s/[\"']$//")
+  fi
+  if [[ -n "$value" ]]; then
+    build_args+=(--build-arg "$key=$value")
+  fi
+done
+docker build "${build_args[@]}" \
   -t "$IMAGE_NAME" -t "overbranch:$GIT_SHA" .
 
 if [ "$MODE" = "scp" ]; then
