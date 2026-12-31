@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+from browser_inference import BrowserInference, deliver
 import re
 import uuid
 from typing import Any, Dict, List, Optional
@@ -445,12 +447,17 @@ async def agent_run(
     # Verify project access for caller
     user_id = auth_info["user_id"]
     is_guest = bool(auth_info.get("is_guest"))
+    browser_model = (req.model or "").startswith("chatgpt:")
+    if browser_model and (is_guest or os.getenv("ENABLE_CHATGPT_CONNECT") != "true" or not req.request_id):
+        return JSONResponse(status_code=403, content={"detail": "ChatGPT connection unavailable"})
     if req.project_id:
         try:
             sb = get_supabase_client()
             verify_project_ownership_or_member(sb, req.project_id, user_id, is_guest=is_guest)
         except Exception as auth_err:
             logger.warning(f"Project access verification warning for user {user_id}: {auth_err}")
+            if browser_model:
+                raise
             if req.project_id not in ("proj-default", "default", "scratchpad") and not req.project_id.startswith("proj-"):
                 raise
 
@@ -482,6 +489,8 @@ async def agent_run(
             loop = asyncio.get_running_loop()
             queue: asyncio.Queue = asyncio.Queue()
             sentinel = object()
+            if browser_model:
+                token.browser_inference = BrowserInference(user_id, req.project_id, request_id, token, queue)
 
             def producer():
                 try:
@@ -494,7 +503,7 @@ async def agent_run(
                         mode=req.mode or "edit",
                         attached_file=req.attached_file,
                         attached_files=req.attached_files,
-                        api_keys=req.api_keys,
+                        api_keys=None if browser_model else req.api_keys,
                         max_steps=max_steps,
                         cancel_token=token,
                         assets_dir=assets_dir,
@@ -540,7 +549,9 @@ async def agent_run(
                 event = item
                 event_type = event.get("type", "status")
 
-                if event_type == "thought":
+                if event_type == "codex_request" and browser_model:
+                    yield sse_event("codex_request", event)
+                elif event_type == "thought":
                     yield sse_event("progress", {
                         "step": "thought",
                         "message": f" {event.get('content', '')}",
@@ -799,3 +810,17 @@ def _summarize_tool_result(tool_name: str, result: Dict[str, Any]) -> str:
         return f"Started {result.get('mode', 'exact')} PDF → LaTeX conversion ({pages} page{'s' if pages != 1 else ''})"
 
     return f"✓ `{tool_name}` completed"
+
+class BrowserReply(BaseModel):
+    id: str
+    request_id: str
+    project_id: str
+    content: Optional[str] = Field(None, max_length=2_000_000)
+
+
+@router.post("/api/agent/codex-reply")
+async def codex_reply(reply: BrowserReply, auth_info=Depends(get_current_user_or_guest)):
+    if auth_info.get("is_guest"):
+        return JSONResponse(status_code=403, content={"detail": "Sign in required"})
+    deliver(reply.id, (auth_info["user_id"], reply.project_id, reply.request_id), reply.content)
+    return {"ok": True}
