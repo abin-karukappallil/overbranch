@@ -390,6 +390,16 @@ class ProviderRouter:
         """
         from cancellation import LLMOperationCancelled
 
+        browser = getattr(cancel_token, "browser_inference", None)
+        if browser is not None:
+            response = browser.chat(messages, model)
+            _notify(observer, {
+                "provider": response["provider"], "model": response["model_used"],
+                "ok": True, "is_fallback": False, "will_retry": False,
+            })
+            return response
+        if (model or "").startswith("chatgpt:"):
+            raise RuntimeError("ChatGPT requires the connected editor")
         needs_images = has_image_parts(messages)
         chain = self.fallback_chain(model, api_keys, allow_fallback=allow_fallback, needs_images=needs_images)
         attempts: List[Dict[str, Any]] = []

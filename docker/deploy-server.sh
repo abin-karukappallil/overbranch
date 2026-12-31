@@ -3,22 +3,14 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-if [[ -n ${DEPLOY_ENV_FILE:-} ]]; then
-  echo "[Deploy] Updating .env from GitHub Secrets..."
-  env_file=$(mktemp .env.deploy.XXXXXX)
-  trap 'rm -f "$env_file"' EXIT
-  printf '%s\n' "$DEPLOY_ENV_FILE" > "$env_file"
-  mv "$env_file" .env
-  trap - EXIT
-fi
-
 if [[ ! -f .env ]]; then
-  echo "[Deploy] Missing .env. Configure it on this host or set the ENV_FILE GitHub secret." >&2
+  echo "[Deploy] Missing .env. Configure it on this host." >&2
   exit 1
 fi
 
 docker info >/dev/null
 docker compose config --quiet
+docker compose config --format json | python3 docker/browser-tex/check-deploy.py
 
 # Use the Docker Engine's builder so both builds share its local image store.
 BUILDX_BUILDER=$(docker context show)

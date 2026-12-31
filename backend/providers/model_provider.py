@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 from cancellation import LLMOperationCancelled
 from .base_provider import LLMProvider, LLMProviderError
 from .config import ProviderConfig
+from .responses import read_response, response_input
 from .errors import FailureKind, classify_exception
 from .multimodal import has_image_parts, strip_image_parts
 
@@ -91,6 +92,15 @@ class ModelProvider(LLMProvider):
         stream = None
         try:
             client = self._get_client_for_key(api_key, self.base_url)
+            if self.config.name == "primary":
+                payload = response_input(messages)
+                if self.config.reasoning_effort:
+                    payload["reasoning"] = {"effort": self.config.reasoning_effort}
+                stream = client.responses.create(model=self.default_model, max_output_tokens=max_tokens, **payload)
+                if cancel_token:
+                    cancel_token.register_resource(stream)
+                return read_response(stream, self.default_model, cancel_token)
+
             options = {}
             if self.config.reasoning_effort:
                 options["extra_body"] = {"reasoning_effort": self.config.reasoning_effort}

@@ -11,7 +11,7 @@ node docker/browser-tex/smoke.mjs public/browser-tex/runtime
 
 The build writes a manifest, the matching Unkernel SDK, and compressed Core and Full disk images. The images contain an installed TeX environment. Full tracks the server's TeX packages and redistributable font list. Microsoft's core fonts are available through the server image. Users can export or import the published `.erofs` files from the editor.
 
-For local testing, keep the generated directory under `public` and run with `NEXT_PUBLIC_BROWSER_TEX_ENABLED=true`. For a container deployment, serve the artifact directory separately and set `NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL` to the hosted manifest URL at application build time. The image host needs exact HTTP `206` byte ranges and the SDK host needs the JavaScript and `application/wasm` MIME types. For an external origin, allow the app origin through CORS and expose `Content-Range`. Cache the versioned image and SDK URLs as immutable, revalidate the catalog, and publish it after the referenced artifacts are available.
+For local testing, keep the generated directory under `public` and run with `NEXT_PUBLIC_BROWSER_TEX_ENABLED=true`. Docker Compose mounts that directory read-only at the same path in the container. Place the generated files on the Docker host before starting the service. For separate hosting, serve the artifact directory independently and set `NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL` to the hosted manifest URL at application build time. The image host needs exact HTTP `206` byte ranges and the SDK host needs the JavaScript and `application/wasm` MIME types. For an external origin, allow the app origin through CORS and expose `Content-Range`. Cache the versioned image and SDK URLs as immutable, revalidate the catalog, and publish it after the referenced artifacts are available.
 
 Open the editor at `http://localhost:3000` on the development machine. Access from another device requires trusted HTTPS, including when using a LAN IP address. A current Chrome or Edge release provides WebAssembly JSPI and the browser file storage that Unkernel uses.
 
@@ -48,3 +48,15 @@ The runtime build also prepares a direct pdfTeX engine. Install curl, sha256sum 
 The direct worker handles compatible pdfLaTeX article, report, book and Beamer projects. It runs without shell escape or online package lookup. It reuses auxiliary files from the last successful direct build in the current project worker, checks whether references stabilize, and passes the PDF and SyncTeX data back to the existing guest. Unsupported projects, external bibliography tools, incomplete formats and missing packages use the TeX Live fallback. The compact package set uses a different TeX Live snapshot, so pagination can differ from server output.
 
 Run `BROWSER_TEX_REPORT_SMOKE=1 node docker/browser-tex/smoke.mjs public/browser-tex/runtime core` for the 1,505-line report benchmark. It exercises NewTX, microtype, TikZ, a table of contents, citations and cross-references. It checks final pagination, unresolved warnings, reverse SyncTeX and a single-pass body edit. Timings cover the worker request, excluding the editor's shared environment preparation and PDF viewer.
+
+### EC2 deployment
+
+Git excludes the generated runtime. Before the first deployment with browser TeX enabled, run these commands from the checkout containing the generated files. Set AZURE_VM_USERNAME and AZURE_VM_IP for the deployment account.
+
+```sh
+tar -C public/browser-tex/runtime -czf - . | \
+  ssh -p "${AZURE_VM_PORT:-22}" "$AZURE_VM_USERNAME@$AZURE_VM_IP" \
+    'sudo -n mkdir -p /opt/overbranch/app/public/browser-tex/runtime && sudo -n tar -xzf - --no-same-owner -C /opt/overbranch/app/public/browser-tex/runtime'
+```
+
+Deploy the Compose change through the production workflow. The read-only mount persists across container rebuilds. Repeat the transfer when the runtime changes. Verify with `curl -fsSI https://overbranch.app/browser-tex/runtime/manifest.json`.

@@ -305,7 +305,7 @@ def test_sdk_requests_use_each_endpoints_own_credentials_and_model(monkeypatch, 
             return iter([SimpleNamespace(choices=[SimpleNamespace(
                 delta=SimpleNamespace(content="ok"), finish_reason="stop",
             )])])
-        return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+        return SimpleNamespace(responses=SimpleNamespace(create=create), chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
 
     monkeypatch.setattr(ModelProvider, "_get_client_for_key", client_for_key)
     router = ProviderRouter()
@@ -670,6 +670,7 @@ class _GatewayServer:
         self.behaviour = behaviour
         self.requests = 0
         self.payloads = []
+        self.paths = []
         self.stop = threading.Event()
         outer = self
 
@@ -679,6 +680,7 @@ class _GatewayServer:
 
             def do_POST(self):
                 outer.requests += 1
+                outer.paths.append(self.path)
                 length = int(self.headers.get("Content-Length") or 0)
                 outer.payloads.append(json.loads(self.rfile.read(length)))
                 if outer.behaviour == "503":
@@ -692,6 +694,26 @@ class _GatewayServer:
                 self.end_headers()
 
                 def chunk(text, finish=None, reasoning=None):
+                    if self.path == "/v1/responses":
+                        def emit(kind, **fields):
+                            event = {"type":kind, **fields}
+                            self.wfile.write(f"event: {kind}\ndata: {json.dumps(event)}\n\n".encode())
+                            self.wfile.flush()
+                        if reasoning:
+                            emit("response.reasoning_summary_text.delta", delta=reasoning)
+                        if text:
+                            emit("response.output_text.delta", delta=text)
+                        if finish:
+                            limited = finish == "length"
+                            limit = outer.payloads[-1]["max_output_tokens"] if limited else 1
+                            status = "incomplete" if limited else "completed"
+                            emit("response." + status, response={
+                                "status":status, "model":"test-model", "output":[],
+                                "incomplete_details":{"reason":"max_output_tokens"} if limited else None,
+                                "usage":{"input_tokens":304, "output_tokens":limit, "total_tokens":304+limit,
+                                         "output_tokens_details":{"reasoning_tokens":limit if limited else 0}},
+                            })
+                        return
                     delta = {"content": text} if text else {}
                     if reasoning:
                         delta["reasoning"] = reasoning
@@ -710,6 +732,8 @@ class _GatewayServer:
                     chunk("", reasoning="private-placeholder")
                     if outer.behaviour == "limited" or outer.requests == 1:
                         chunk("", "length")
+                        if self.path == "/v1/responses":
+                            return
                         limit = outer.payloads[-1]["max_tokens"]
                         usage = {"prompt_tokens": 304, "completion_tokens": limit, "total_tokens": limit + 304,
                                  "completion_tokens_details": {"reasoning_tokens": limit}}
@@ -770,8 +794,8 @@ def test_reasoning_only_limit_recovers_on_same_primary(monkeypatch, servers, cap
     reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model",
                         max_tokens=2400, observer=trace.record_llm_attempt)
     assert reply["content"] == "ok" and not trace.fallback_used
-    assert [body["max_tokens"] for body in primary.payloads] == [2400, 4800]
-    assert all(body["reasoning_effort"] == "none" for body in primary.payloads)
+    assert [body["max_output_tokens"] for body in primary.payloads] == [2400, 4800]
+    assert all(body["reasoning"]["effort"] == "none" for body in primary.payloads)
     assert fallback.requests == 0
     assert trace.llm_attempts[0]["failure"] == "output_limit"
     assert trace.llm_attempts[0]["status_code"] == 200
@@ -787,8 +811,8 @@ def test_retry_limit_and_effort_stay_local_to_primary(monkeypatch, servers):
     router = ProviderRouter()
     router._sleep = lambda _: None
     reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model", max_tokens=2400)
-    assert [body["max_tokens"] for body in primary.payloads] == [2400, 4800, 8192, 8192, 8192]
-    assert all("reasoning_effort" not in body for body in primary.payloads)
+    assert [body["max_output_tokens"] for body in primary.payloads] == [2400, 4800, 8192, 8192, 8192]
+    assert all("reasoning" not in body for body in primary.payloads)
     assert reply["is_fallback"] and fallback.requests == 1
     assert fallback.payloads[0]["max_tokens"] == 2400
     assert fallback.payloads[0]["reasoning_effort"] == "low"
@@ -801,7 +825,7 @@ def test_empty_stream_without_length_does_not_increase_budget(monkeypatch, serve
     router = ProviderRouter()
     router._sleep = lambda _: None
     reply = router.chat([{"role": "user", "content": "diagram"}], "primary-model", max_tokens=2400)
-    assert [body["max_tokens"] for body in primary.payloads] == [2400, 2400]
+    assert [body["max_output_tokens"] for body in primary.payloads] == [2400, 2400]
     assert reply["attempts"][0]["failure"] == "unavailable"
     assert reply["is_fallback"]
 
@@ -1024,3 +1048,28 @@ def test_chat_does_not_attribute_an_outage_to_the_requested_model(scripted_llm, 
     scripted_llm([LLMProviderError("Model outage", status_code=503)])
     data = result_event(run_agent("Explain this document.", CHAT_DOC, mode="ask", model="requested-model"))
     assert data["model_used"] is None
+
+def test_responses_images_history_and_fallback_are_isolated(monkeypatch, servers):
+    primary, fallback = servers("503"), servers("ok")
+    configure(monkeypatch, primary.url, fallback.url)
+    messages = [
+        {"role":"system", "content":"Inspect a figure."},
+        {"role":"assistant", "content":"Which one?"},
+        {"role":"user", "content":[{"type":"text", "text":"This one"},
+                                   {"type":"image_url", "image_url":{"url":"data:image/png;base64,YQ=="}}]},
+    ]
+    reply = ProviderRouter().chat(messages, DEFAULT_MODEL)
+    assert reply["is_fallback"]
+    assert primary.paths == ["/v1/responses"]
+    assert fallback.paths == ["/v1/chat/completions"]
+    request = primary.payloads[0]
+    assert request["store"] is False and request["stream"] is True
+    assert request["instructions"] == messages[0]["content"]
+    assert request["input"][0] == messages[1]
+    assert request["input"][1]["content"] == [
+        {"type":"input_text", "text":"This one"},
+        {"type":"input_image", "image_url":"data:image/png;base64,YQ==", "detail":"auto"},
+    ]
+    assert "messages" not in request and "max_tokens" not in request
+    assert fallback.payloads[0]["messages"] == messages
+    assert messages[-1]["content"][-1]["type"] == "image_url"

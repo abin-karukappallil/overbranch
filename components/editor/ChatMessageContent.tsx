@@ -132,10 +132,15 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
-  // Regex to split on `inline code`, **bold**, *italic*
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  // Keep code spans intact while rendering inline citations.
+  const parts = text.split(/(`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*]+\*)/g);
 
   return parts.map((part, idx) => {
+    const citation = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+    if (citation) {
+      return <a key={idx} href={citation[2]} title={citation[2]} target="_blank" rel="noopener noreferrer"
+        className="break-words font-medium text-ob-accent underline underline-offset-2">{citation[1]}</a>;
+    }
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       return (
         <code key={idx} className="px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-zinc-950 text-emerald-700 dark:text-indigo-400 border border-slate-300 dark:border-zinc-800 font-mono text-[11px]">

@@ -29,9 +29,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "inspect_document",
         "description": (
-            "Compact structural outline of the document: every chapter/section/frame/environment with its "
-            "stable node_id, title and line range, plus metadata and a token estimate. node_ids stay valid "
-            "while other parts of the document are edited — prefer them over line numbers and copied text."
+            "Find stable node IDs, headings and line ranges in the current outline. Use when the target is "
+            "unknown or structure has changed. Skip if the supplied outline already identifies it."
         ),
         "parameters": {},
         "required": [],
@@ -39,9 +38,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "get_block",
         "description": (
-            "Read one structural block by node_id (e.g. 'sec:introduction', 'frame:results', 'meta:title', "
-            "'label:fig:arch', 'slide 3'). Optionally include its parent header and the preamble lines that "
-            "style it (\\setbeamerfont/\\setbeamercolor/\\definecolor/macros it uses)."
+            "Read the current source of one node before a context-sensitive change. Include parent for "
+            "hierarchy or style for relevant preamble definitions."
         ),
         "parameters": {
             "node_id": {"type": "string", "description": "Stable node ID, label:<label>, or 'slide N' / 'section N'."},
@@ -65,7 +63,10 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "search_document",
-        "description": "Search a file for a literal string or regex. Returns matching lines with line numbers.",
+        "description": (
+            "Locate a command, label or phrase and return matching lines. Prefer literal matching for "
+            "LaTeX. Enable regex only for a pattern."
+        ),
         "parameters": {
             "query": {"type": "string", "description": "Search pattern (literal text or regex)."},
             "file": {"type": "string", "description": "Optional file to search (default: main document)."},
@@ -76,11 +77,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "replace_text",
         "description": (
-            "Replace a piece of text with new text — the smallest edit; prefer it for changes inside a block. "
-            "old_str should be copied from the document, but small drift (indentation, spacing, quotes) is "
-            "tolerated: the target is located exactly, then normalised, then by close similarity. Pass node_id "
-            "(and/or line_hint) to scope the search when the text may occur more than once. If the target "
-            "cannot be found confidently, nothing is changed and the current region is returned."
+            "Change a specific span. Copy old_str from the latest source without line numbers. For repeated "
+            "text supply node_id or line_hint. On a failed match inspect the returned region before "
+            "retrying."
         ),
         "parameters": {
             "old_str": {"type": "string", "description": "The text to replace, copied from the document."},
@@ -94,9 +93,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "replace_block",
         "description": (
-            "Replace a whole structural block (section with its body, a frame, an environment, \\title{...}) "
-            "by node_id. Use when most of the block changes; include the block's own heading or "
-            "\\begin/\\end lines in new_content."
+            "Rewrite an entire node while keeping its position. Include its heading or both environment "
+            "boundaries in new_content. For a smaller change use replace_text."
         ),
         "parameters": {
             "node_id": {"type": "string", "description": "Stable node ID of the block."},
@@ -107,9 +105,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "insert_block",
         "description": (
-            "Insert new LaTeX relative to a block: position 'after' / 'before' the block, or 'start' / 'end' "
-            "of its body (inside \\begin..\\end, after a heading line). Use for new slides, sections, items, "
-            "figures."
+            "Add material without removing source. Use before or after for a sibling section or frame. Use "
+            "start or end for content inside the target, such as list items."
         ),
         "parameters": {
             "node_id": {"type": "string", "description": "Stable node ID of the reference block."},
@@ -152,8 +149,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "compile_latex",
         "description": (
-            "Compile the current buffer. Returns {success, errors, new_errors, overfull_boxes}. Errors the "
-            "original document already had are reported separately — fix only new_errors."
+            "Compile the current shadow buffer. Inspect success, errors, new_errors and overfull_boxes. "
+            "Repair new errors and any original error the user asked about. Recompile only after a relevant "
+            "change."
         ),
         "parameters": {},
         "required": [],
@@ -161,11 +159,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "request_more_steps",
         "description": (
-            "Ask for more reasoning steps when you can see the task needs them. Call this as soon as you "
-            "realise the remaining steps will not cover the work — NOT on the last step. You are told your "
-            "step number and budget on every turn. Granted only if the document has actually changed since "
-            "your last request, so make progress between requests; if it is refused, finish what you have "
-            "with done=true rather than continuing. Running out of steps mid-edit discards the entire run."
+            "Request time for specific unfinished work before the budget runs out, not on the last step. "
+            "Explain what remains. Further requests require progress. If denied, report the verified "
+            "outcome and remaining work."
         ),
         "parameters": {
             "additional_steps": {"type": "integer", "description": "How many more steps you need (max 6 per request)."},
@@ -229,13 +225,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "generate_diagram",
         "description": (
-            "Build a clean, compiling diagram, block diagram, figure or flowchart — do NOT hand-write TikZ for "
-            "diagrams. Use it whenever a slide or section needs a process, pipeline, workflow, architecture, or "
-            "relationship picture. TWO WAYS: (1) give a natural-language `description` and the diagram is DRAWN BY "
-            "THE LLM, then compiled, repaired if needed, and verified before it is placed — best for rich or custom "
-            "figures; (2) give a `nodes`/`edges` spec and it is laid out deterministically — best for standard "
-            "flow/block charts. Give node_id to insert it into that block (e.g. a frame); omit it (or dry_run=true) "
-            "to get the LaTeX back. It loads the right TikZ libraries and guarantees the result fits the slide."
+            "Create and check a TikZ diagram. Use nodes and edges for a precise graph or description "
+            "for a custom illustration. Supply node_id to place it in the target block. Omit node_id "
+            "or use dry_run to preview the LaTeX. Check the result before referring to it as inserted."
         ),
         "parameters": {
             "description": {"type": "string",
@@ -259,12 +251,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "view_rendered_pages",
         "description": (
-            "LOOK at the compiled document. Use this for any request about how something looks — alignment, "
-            "spacing, overlapping text or images, text that is hard to see, content cut off or off the page — "
-            "before editing, and again after editing to confirm the fix. It compiles the buffer, renders the "
-            "page(s) and returns the page image together with MEASURED defects (overlap, off-page content, "
-            "low contrast, overflow), each mapped to the source lines that produced it. Give a target: "
-            "node_id (a frame/section/figure block), text (a phrase printed on the page) or pages."
+            "Check visual problems against compiled page images and measured defects. Choose node_id, text, "
+            "pages or scan. Compare the same page after a layout change. Check source lines before editing."
         ),
         "parameters": {
             "node_id": {"type": "string", "description": "Block to look at, e.g. 'frame:results' or 'slide 3'."},
@@ -277,15 +265,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "humanize_document",
         "description": (
-            "Reword the document's bulk prose so it reads as a careful human author wrote it instead of "
-            "reading as generated text \u2014 and nothing else. Titles, headings, author names, captions, "
-            "labels, citations, references, math, tables, TikZ, listings, the preamble and the bibliography "
-            "are never touched, and every command, number, acronym and name of a passage must come out "
-            "identical or that passage keeps its original text. It covers EVERY prose passage of the "
-            "document in one call. Each rewrite is measured: the AI-register score must fall, the length "
-            "must stay within ~20%, and the result is verified and compiled after it is written. Use it for "
-            "'humanize this', 'make it sound less like AI', 'remove the AI tone', 'remove the AI slop'. Do "
-            "NOT hand-rewrite prose for this yourself."
+            "Revise prose style while preserving facts, math, citations and structure. The default covers "
+            "the whole body. For one block use scope=node and node_id. Inspect skipped passages before "
+            "claiming full coverage."
         ),
         "parameters": {
             "scope": {"type": "string", "description": "'document' (every prose passage in the body) or 'node'.", "default": "document"},
@@ -298,14 +280,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "elaborate_content",
         "description": (
-            "ADD new material to a block (or to every block of the document) without replacing a word of "
-            "what is there. Use it for 'elaborate this', 'expand this section', 'add more detail', 'explain "
-            "this in more depth', 'make the document longer'. It writes at least the required amount of new "
-            "substantive prose, inserts it after the existing text (and, on a slide, as follow-up frames so "
-            "no frame overflows), then verifies that the original text survived byte for byte, that enough "
-            "was really added, that it is not a restatement of what was there, that no citation or reference "
-            "was invented, and that the document still compiles \u2014 rolling the insert back if not. "
-            "Omit `content` to have the material written for you; pass `content` to insert your own."
+            "Add substantive material while preserving existing text. Choose selection, section with "
+            "node_id, or document. Supply content for exact prose or instruction to generate it. Check "
+            "which additions passed validation."
         ),
         "parameters": {
             "target": {"type": "string", "description": "'section' (one block, with node_id), 'selection' (what the user highlighted), or 'document' (every block).", "default": "section"},
@@ -413,9 +390,8 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "read_attached_document",
         "description": (
-            "Read pages or lines from an attached reference document (PDF or text file). "
-            "Can read by page range (start_page, end_page) or line range (start_line, end_line). "
-            "Use this to inspect specific sections, algorithms, theorems, data tables, or equations from the uploaded PDF."
+            "Read evidence from an uploaded reference. Select a page range for PDFs or a line range for "
+            "text. Name the file when several are attached. Read only the relevant range."
         ),
         "parameters": {
             "filename": {
@@ -444,13 +420,9 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "convert_attached_pdf",
         "description": (
-            "Convert a PDF the user attached to this chat into LaTeX for the current project (PDF import). "
-            "Use ONLY when the user asks to convert / import / recreate / reproduce an attached PDF as LaTeX. "
-            "The PDF is rebuilt as an ordinary, editable LaTeX document (headings, paragraphs, lists, tables and "
-            "images in reading order) that keeps the source's fonts, colours, sizes and assets, then compiled and "
-            "checked for text coverage and style fidelity. Starts a background job and returns its job_id; the user "
-            "sees progress and a quality report and confirms before main.tex is replaced. Do not edit the document "
-            "yourself after starting a conversion — finish with done=true."
+            "Start a background import only for a requested PDF conversion. For questions or a new document "
+            "based on a PDF, read the source instead. On success report that import started and finish. The "
+            "user reviews the result before replacement."
         ),
         "parameters": {
             "filename": {
@@ -489,7 +461,7 @@ EDIT_TOOLS = frozenset({
 
 
 # Tools that stay EXECUTABLE (older prompts, worklists and the model's habits still
-# call them) but are no longer described in the prompt: each duplicates a tool that
+# call them) but are hidden from the default prompt: each overlaps with a tool that
 # is. They are deliberately NOT entries in TOOL_ALIASES — every one of them takes
 # different arguments, or does something different, from its modern counterpart,
 # so a rename would change behaviour (see the notes):
@@ -523,23 +495,26 @@ def canonical_tool_name(name: str) -> str:
     return TOOL_ALIASES.get(name, name)
 
 
-def prompt_tool_definitions(mode: str = "edit") -> List[Dict[str, Any]]:
+def prompt_tool_definitions(mode: str = "edit", *, worklist: bool = False) -> List[Dict[str, Any]]:
     """The tool definitions shown to the model in ``mode`` ('edit' or 'ask')."""
-    tools = [t for t in TOOL_DEFINITIONS if t["name"] not in HIDDEN_FROM_PROMPT]
+    hidden = HIDDEN_FROM_PROMPT
+    if worklist and mode == "edit":
+        hidden = hidden - {"rewrite_chunk", "insert_into_chunk"}
+    tools = [t for t in TOOL_DEFINITIONS if t["name"] not in hidden]
     if mode == "ask":
         tools = [t for t in tools if t["name"] in ASK_MODE_TOOLS]
     return tools
 
 
-def get_tools_prompt_block(mode: str = "edit") -> str:
+def get_tools_prompt_block(mode: str = "edit", *, worklist: bool = False) -> str:
     """
     Generates the tool documentation block for the LLM system prompt.
     Formatted as a clear reference for the model to use in tool calls.
     Only the tools for ``mode`` are listed (see prompt_tool_definitions); hidden
     tools remain executable through ``execute_tool``.
     """
-    lines = ["AVAILABLE TOOLS (name:type; ? = optional, otherwise required):"]
-    for tool in prompt_tool_definitions(mode):
+    lines = ["AVAILABLE TOOLS (name:type, ? means optional). Use the exact argument names below."]
+    for tool in prompt_tool_definitions(mode, worklist=worklist):
         params_desc = []
         params = tool.get("parameters", {})
         required = tool.get("required", [])
@@ -548,7 +523,7 @@ def get_tools_prompt_block(mode: str = "edit") -> str:
             params_desc.append(f"{pname}{req_marker}:{pspec.get('type', 'string')} — {pspec.get('description', '')}")
 
         lines.append(f"\n`{tool['name']}` — {tool['description']}")
-        lines.extend(params_desc or ["(no parameters)"])
+        lines.extend(params_desc or ["Use empty arguments {}."])
 
     return "\n".join(lines)
 

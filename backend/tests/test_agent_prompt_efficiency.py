@@ -67,3 +67,23 @@ def test_compact_tool_reference_retains_every_parameter_and_description(mode):
         old_lines.extend([f"\n{i}. `{tool['name']}`", f"   {tool['description']}",
                           "   Parameters:\n" + ("\n".join(params) or "    (no parameters)")])
     assert len(block) < len("\n".join(old_lines)) * 0.95
+
+
+def test_worklist_tools_are_documented_only_when_needed():
+    for name in ("insert_into_chunk", "rewrite_chunk"):
+        assert f"`{name}`" in get_tools_prompt_block("edit", worklist=True)
+        assert f"`{name}`" not in get_tools_prompt_block("ask", worklist=True)
+        assert f"`{name}`" not in get_tools_prompt_block("edit")
+
+
+def test_ask_stays_read_only_after_inspecting_source(scripted_llm):
+    from conftest import run_agent
+    llm = scripted_llm([
+        {"tool_call": {"name":"inspect_document", "arguments":{}}},
+        {"done":True, "explanation":"An article."},
+    ])
+    run_agent("What class is used in this file?", r"\documentclass{article}\begin{document}Hello\end{document}", mode="ask")
+    assert len(llm.calls) == 2
+    assert "ASK MODE" in llm.calls[0][0]["content"]
+    assert "replace_text" not in llm.calls[0][0]["content"]
+    assert "Keep the workspace unchanged" in llm.calls[1][-1]["content"]

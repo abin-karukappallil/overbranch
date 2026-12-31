@@ -191,6 +191,8 @@ LABEL org.overbranch.texlive="${TEXLIVE_YEAR}"
 # ============================================================
 # Stage 2: Application
 # ============================================================
+FROM golang:1.25.7-bookworm AS codex-go
+
 FROM ${TEX_BASE} AS app
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -237,6 +239,13 @@ ENV NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL} \
     NEXT_PUBLIC_GA_ID=${NEXT_PUBLIC_GA_ID} \
     NEXT_PUBLIC_BROWSER_TEX_ENABLED=${NEXT_PUBLIC_BROWSER_TEX_ENABLED} \
     NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL=${NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL}
+
+# Include the ARM64 browser runtime only on deployments offering ChatGPT.
+ARG ENABLE_CHATGPT_CONNECT=false
+RUN --mount=from=codex-go,source=/usr/local/go,target=/usr/local/go \
+    --mount=type=cache,target=/root/go \
+    --mount=type=cache,target=/root/.cache/go-build \
+    if [ "$ENABLE_CHATGPT_CONNECT" = "true" ]; then PATH="/usr/local/go/bin:$PATH" bash docker/browser-codex/build.sh; fi
 
 # 8. Build Next.js application
 RUN bun run build

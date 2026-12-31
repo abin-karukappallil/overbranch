@@ -9,6 +9,7 @@ services:
       args:
         TEX_BASE: ${TEX_BASE:-texlive-base}
         NEXT_PUBLIC_GA_ID: ${NEXT_PUBLIC_GA_ID:-}
+        ENABLE_CHATGPT_CONNECT: ${ENABLE_CHATGPT_CONNECT:-false}
         NEXT_PUBLIC_BROWSER_TEX_ENABLED: ${NEXT_PUBLIC_BROWSER_TEX_ENABLED:-false}
         NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL: ${NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL:-}
     container_name: overbranch
@@ -32,6 +33,8 @@ services:
       # restart loses running conversions.
       - ./uploads:/app/uploads
       - ./backend/templates:/app/backend/templates:ro
+      # Generated separately and excluded from the application image.
+      - ./public/browser-tex/runtime:/app/public/browser-tex/runtime:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8000/api/health"]
       interval: 30s

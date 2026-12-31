@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Plus,
@@ -73,6 +72,13 @@ function ProjectCard({ project, children }: { project: any; children: React.Reac
   const hasTemplate = project.template && project.template !== "None";
   return (
     <article className="group relative flex flex-row overflow-hidden rounded-xl border border-ob-line bg-ob-card transition-colors hover:border-ob-text/15 sm:flex-col">
+      {/* A full document navigation applies the editor's isolation headers on entry. */}
+      <a
+        href={`/editor/${encodeURIComponent(project.id)}`}
+        aria-label={`Open ${project.name}`}
+        title={project.name}
+        className="absolute inset-0 z-[1] rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
+      />
       <div className="flex w-28 shrink-0 items-center justify-center border-r border-ob-line bg-ob-deep py-3 sm:h-48 sm:w-auto sm:border-r-0 sm:border-b sm:py-0">
         <PaperSheet
           projectId={project.id}
@@ -84,13 +90,7 @@ function ProjectCard({ project, children }: { project: any; children: React.Reac
       </div>
       <div className="flex min-w-0 flex-1 flex-col p-4">
         <h3 className="line-clamp-2 text-[15px] leading-[22px] font-medium text-ob-text">
-          <Link
-            href={`/editor/${project.id}`}
-            title={project.name}
-            className="rounded-sm after:absolute after:inset-0 after:content-['']"
-          >
-            {project.name}
-          </Link>
+          {project.name}
         </h3>
         {project.description && (
           <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-ob-text-2">{project.description}</p>
