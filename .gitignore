@@ -74,3 +74,6 @@ backend/providers/__pycache__/
 /.vscode
 
 /public/browser-codex/runtime/
+
+# Generated TeX images and browser runtime assets
+/public/browser-tex/runtime/
