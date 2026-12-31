@@ -27,9 +27,10 @@ GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo latest)"
 IMAGE_FILE="overbranch-image.tar.gz"
 
 # --- Config: Change these ---
-VM_USER="${AZURE_VM_USERNAME:-abin}"
-VM_IP="${AZURE_VM_IP:-your-vm-ip}"
-VM_DIR="~/overbranch"
+VM_USER="${AZURE_VM_USERNAME:?Set AZURE_VM_USERNAME}"
+VM_IP="${AZURE_VM_IP:?Set AZURE_VM_IP}"
+VM_PORT="${AZURE_VM_PORT:-22}"
+VM_DIR="/opt/overbranch/app"
 REGISTRY_PORT="${REGISTRY_PORT:-5000}"   # registry:2 on the VM, bound to 127.0.0.1
 # ----------------------------
 
@@ -90,18 +91,17 @@ if [ "$MODE" = "scp" ]; then
 
   echo ""
   echo "  Copying to VM via scp…"
-  scp "$IMAGE_FILE" "$VM_USER@$VM_IP:$VM_DIR/$IMAGE_FILE"
+  scp -P "$VM_PORT" "$IMAGE_FILE" "$VM_USER@$VM_IP:$IMAGE_FILE"
 
   echo ""
   echo "  Loading & restarting on VM…"
-  ssh "$VM_USER@$VM_IP" bash -s <<REMOTE
+  ssh -p "$VM_PORT" "$VM_USER@$VM_IP" "sudo -n docker load < $IMAGE_FILE && rm -f $IMAGE_FILE"
+  ssh -p "$VM_PORT" "$VM_USER@$VM_IP" sudo -nH bash -s <<REMOTE
     set -e
     cd $VM_DIR
     if docker compose version >/dev/null 2>&1; then R_COMPOSE="docker compose"; else R_COMPOSE="docker-compose"; fi
-    docker load < $IMAGE_FILE
     \$R_COMPOSE down || true
     \$R_COMPOSE up -d --no-build
-    rm -f $IMAGE_FILE
     docker image prune -f
     \$R_COMPOSE ps
 REMOTE
@@ -115,10 +115,10 @@ else
   echo "══════════════════════════════════════════"
   echo "  Step 3 (registry): ensure registry on VM + tunnel"
   echo "══════════════════════════════════════════"
-  ssh "$VM_USER@$VM_IP" '
+  ssh -p "$VM_PORT" "$VM_USER@$VM_IP" '
     set -e
-    if ! docker ps --format "{{.Names}}" | grep -qx ob-registry; then
-      docker run -d --restart=always --name ob-registry \
+    if ! sudo -n docker ps --format "{{.Names}}" | grep -qx ob-registry; then
+      sudo -n docker run -d --restart=always --name ob-registry \
         -p 127.0.0.1:'"$REGISTRY_PORT"':5000 \
         -v ob-registry-data:/var/lib/registry registry:2
     fi
@@ -126,7 +126,7 @@ else
 
   # Open a local→VM tunnel so `localhost:PORT` on this machine is the VM registry.
   # Backgrounded (not -f) so we hold the PID and can close it on exit.
-  ssh -N -L "$REGISTRY_PORT:127.0.0.1:$REGISTRY_PORT" "$VM_USER@$VM_IP" &
+  ssh -p "$VM_PORT" -N -L "$REGISTRY_PORT:127.0.0.1:$REGISTRY_PORT" "$VM_USER@$VM_IP" &
   TUNNEL_PID=$!
   trap '[ -n "$TUNNEL_PID" ] && kill "$TUNNEL_PID" 2>/dev/null || true' EXIT
   sleep 2  # let the tunnel come up before the push
@@ -139,7 +139,7 @@ else
   echo "══════════════════════════════════════════"
   echo "  Step 4 (registry): pull + restart on VM"
   echo "══════════════════════════════════════════"
-  ssh "$VM_USER@$VM_IP" bash -s <<REMOTE
+  ssh -p "$VM_PORT" "$VM_USER@$VM_IP" sudo -nH bash -s <<REMOTE
     set -e
     cd $VM_DIR
     if docker compose version >/dev/null 2>&1; then R_COMPOSE="docker compose"; else R_COMPOSE="docker-compose"; fi

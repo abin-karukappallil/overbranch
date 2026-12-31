@@ -32,6 +32,8 @@ services:
       # restart loses running conversions.
       - ./uploads:/app/uploads
       - ./backend/templates:/app/backend/templates:ro
+      # Generated separately and excluded from the application image.
+      - ./public/browser-tex/runtime:/app/public/browser-tex/runtime:ro
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:8000/api/health"]
       interval: 30s

@@ -59,13 +59,16 @@ OverBranch provides unlimited local TeX compilation without cloud queue restrict
 Deploy OverBranch locally or on a server using Docker Compose:
 
 ```bash
-git clone https://github.com/abin-karukappallil/overbranch.git
-cd overbranch
-cp .env.example .env
-bash docker/deploy-server.sh
+# On a fresh Azure VM
+sudo git clone https://github.com/overbranch/overbranch.git /opt/overbranch/app
+# Configure .env once on the VM
+sudoedit /opt/overbranch/app/.env
+sudo -nH bash /opt/overbranch/app/docker/deploy-server.sh
 ```
 
-Production deploys run in `overbranch/overbranch` on pushes to `main` or when manually dispatched from `main`. Enable GitHub Actions on the organization repository and configure its `EC2_HOST`, `EC2_SSH_KEY`, optional `EC2_USER` and `EC2_PORT`, and `ENV_FILE` if the VM does not already have a `.env`. Keep GitHub Actions disabled on `abin-karukappallil/overbranch` in **Settings → Actions → General**.
+Production deploys run in `overbranch/overbranch` on pushes to `main` or when manually dispatched from `main`. Enable GitHub Actions on the organization repository and use the existing GitHub secrets `EC2_HOST`, `EC2_USER` (non-root SSH login), `EC2_SSH_KEY`, and optional `EC2_PORT` (defaults to 22). Each falls back to its corresponding Azure secret (`AZURE_VM_IP`, `AZURE_VM_USERNAME`, `AZURE_VM_SSH_KEY`, `AZURE_VM_PORT`). Deployment reads the existing `/opt/overbranch/app/.env` and never replaces it. Keep GitHub Actions disabled on `abin-karukappallil/overbranch` in **Settings → Actions → General**.
+
+The SSH account needs passwordless sudo for deployment. Verify access as that account with `sudo -nH bash -c 'cd /opt/overbranch/app && git status --short && docker compose version'`. The workflow runs repository code as root, so restrict access to the deployment key and protect `main`.
 
 The workflow fetches the organization repository's `main` branch on the VM and runs the same script over SSH. The first run builds the TeX Live and font image. Later runs reuse the local `overbranch-texlive:2026.1` tag and rebuild the application. No Docker Hub repository or login is required for the OverBranch images.
 
