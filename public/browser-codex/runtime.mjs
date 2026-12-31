@@ -1,30 +1,26 @@
-const hashes = {
-  proxy: "770bedd8e075d8b48ed7b46294a4075108bd925ac704aa60e0d91260d1d096cd",
-  codex: "d18547f82cd1c96d6610efd397cf313a64da3803bc2ee037fe20002ff65d624e",
-};
+export const proxyHash = "c817f5f7bb8ad661057d7cba797a31b1b088bc53cf8ff609cd3542c39a9739c8";
 
-export async function install(vm, asset, withCli = true) {
-  for (const name of ["roots.pem", "proxy", "codex"]) {
-    if (!withCli && name === "codex") continue;
+export async function install(vm, asset) {
+  for (const name of ["roots.pem","proxy"]) {
     const input = await asset(name);
-    if (hashes[name]) {
+    if (name === "proxy") {
       const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
-      if (Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") !== hashes[name])
-        throw new Error("Invalid " + name + " binary");
+      if (Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") !== proxyHash)
+        throw new Error("Invalid proxy binary");
     }
     const result = await vm.exec("sh", ["-ec", 'cat > "/tmp/$1"; chmod 700 "/tmp/$1"', "sh", name], {input});
     if (result.exitCode !== 0) throw new Error("Failed to install " + name);
   }
 }
 
-export const env = {SSL_CERT_FILE: "/tmp/roots.pem", CODEX_HOME: "/root/.codex"};
+export const env = {SSL_CERT_FILE: "/tmp/roots.pem"};
 export async function startProxy(vm) {
   const key = crypto.randomUUID();
   const proc = await vm.spawn("/tmp/proxy", [], {pty:false, env:{...env, ADMIN_API_KEY:key}});
   for (const stream of [proc.stdout, proc.stderr]) {
     stream.pipeTo(new WritableStream({write() {}})).catch(() => {});
   }
-  const request = (path, init = {}) => vm.fetch("http://localhost:9879" + path, {
+  const request = (path, init = {}) => vm.fetch("http://127.0.0.1:9879" + path, {
     ...init, headers: {Authorization: "Bearer " + key, "Content-Type":"application/json"},
   });
   for (let i = 0; i < 60; i++) {
@@ -38,38 +34,32 @@ export async function startProxy(vm) {
   throw new Error("Proxy did not start");
 }
 
-export async function login(vm, verify) {
-  await vm.exec("mkdir", ["-p", env.CODEX_HOME]);
-  const proc = await vm.spawn("/tmp/codex", ["app-server"], {pty:false, env});
-  proc.stderr.pipeTo(new WritableStream({write(){}})).catch(()=>{});
-  const writer = proc.stdin.getWriter();
-  const send = message => writer.write(new TextEncoder().encode(JSON.stringify(message)+"\n"));
-  await send({id:1,method:"initialize",params:{clientInfo:{name:"overbranch",version:"0.1.0"}}});
-  let pending = "";
-  let loginId;
-  for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
-    pending += chunk;
-    const lines = pending.split("\n");
-    pending = lines.pop();
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const {id,method,params,result,error} = JSON.parse(line);
-      if (error) throw new Error("Codex RPC failed at step " + id + " (" + error.code + ")");
-      if (id === 1) {
-        await send({method:"initialized",params:{}});
-        await send({id:2,method:"account/login/start",params:{type:"chatgptDeviceCode"}});
-      } else if (id === 2) {
-        const url = new URL(result.verificationUrl);
-        if (url.origin !== "https://auth.openai.com" || !result.userCode || !result.loginId)
-          throw new Error("Invalid device challenge");
-        loginId = result.loginId;
-        verify({code:result.userCode,url:url.href});
-      } else if (method === "account/login/completed" && loginId && params.loginId === loginId) {
-        await writer.close();
-        if (!params.success) throw new Error("Login failed");
-        return;
+// The guest owns the pending device session and token exchange. Only the
+// challenge and status cross the loopback boundary. Respect server polling.
+export async function login(request, verify, wait = ms => new Promise(resolve => setTimeout(resolve,ms))) {
+  let path = "/admin/auth/start";
+  let failures = 0;
+  for (;;) {
+    const response = await request(path, {method:"POST",body:"{}"}).catch(()=>null);
+    if (!response?.ok) {
+      await response?.body?.cancel().catch(()=>{});
+      if ((!response || response.status >= 500) && ++failures <= 3) {
+        await wait(2000 * failures);
+        continue;
       }
+      throw new Error("Device service unavailable");
     }
+    failures = 0;
+    const state = await response.json();
+    if (state.status === "authenticated") return;
+    if (state.status === "expired") throw new Error("Device code expired");
+    if (state.status !== "pending") throw new Error("Login failed");
+    if (path === "/admin/auth/start") {
+      if (state.verificationUrl !== "https://auth.openai.com/codex/device" || !state.userCode)
+        throw new Error("Invalid device challenge");
+      verify({code:state.userCode,url:state.verificationUrl});
+      path = "/admin/auth/status";
+    }
+    await wait(Math.max(1,Number(state.retryAfterSeconds) || 5)*1000);
   }
-  throw new Error("Login process ended before approval");
 }
