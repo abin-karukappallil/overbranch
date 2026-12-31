@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState, useCallback } from "react";
 import { Square, ArrowDown, Check, Loader2, AlertTriangle } from "lucide-react";
 
 export interface AgentProgressStep {
-  step: string;
+  step: string | number;
   message: string;
   icon?: string;
   /** For step === "phase": finding_target | applying | compiling | checking_layout | repairing | done | failed */
@@ -125,7 +125,9 @@ export function AgentReasoningWindow({
     scrollToBottom("smooth");
   };
 
-  const activeStepNumber = visibleSteps.length > 0 ? visibleSteps.length : 1;
+  // The backend numbers agent iterations. Tool and streaming updates are
+  // additional rows within an iteration, not separate reasoning steps.
+  const activeStepNumber = [...visibleSteps].reverse().find(s => typeof s.step === "number" && s.step > 0)?.step;
   const currentPhase = [...visibleSteps].reverse().find((s) => s.step === "phase" && s.phase);
   const phaseFailed = currentPhase?.phase === "failed";
 
@@ -140,9 +142,9 @@ export function AgentReasoningWindow({
         <div className="flex min-w-0 items-center gap-2">
           <Loader2 className="size-3.5 animate-spin text-ob-accent shrink-0" />
           <span className="truncate font-medium text-ob-text">Reasoning</span>
-          <span className="shrink-0 rounded border border-ob-line bg-ob-raised px-1.5 py-0.5 font-mono text-[10px] text-ob-muted tabular-nums">
+          {activeStepNumber !== undefined && <span className="shrink-0 rounded border border-ob-line bg-ob-raised px-1.5 py-0.5 font-mono text-[10px] text-ob-muted tabular-nums">
             Step {activeStepNumber}
-          </span>
+          </span>}
           {currentPhase?.phase && (
             <span
               className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] ${
