@@ -238,6 +238,10 @@ ENV NEXT_PUBLIC_BACKEND_URL=${NEXT_PUBLIC_BACKEND_URL} \
     NEXT_PUBLIC_BROWSER_TEX_ENABLED=${NEXT_PUBLIC_BROWSER_TEX_ENABLED} \
     NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL=${NEXT_PUBLIC_BROWSER_TEX_MANIFEST_URL}
 
+# Include the ARM64 browser runtime only on deployments offering ChatGPT.
+ARG ENABLE_CHATGPT_CONNECT=false
+RUN if [ "$ENABLE_CHATGPT_CONNECT" = "true" ]; then bash docker/browser-codex/build.sh; fi
+
 # 8. Build Next.js application
 RUN bun run build
 
