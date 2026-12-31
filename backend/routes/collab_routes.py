@@ -414,3 +414,58 @@ async def _reauth_loop(conn: Connection, room, project_id: str, user_id: str) ->
         raise
     except Exception as e:  # pragma: no cover - defensive
         log_error("COLLAB_ERROR", e, project_id=project_id, user_id=user_id, stage="reauth")
+
+
+
+_codex_connections: dict[str, int] = {}
+_codex_tickets: dict[str, tuple[str, float]] = {}
+
+
+@router.post("/api/codex/ticket", dependencies=[Depends(RateLimiter(times=20, seconds=60, key_prefix="rl_codex"))])
+async def codex_ticket(request: Request, auth_info=Depends(get_current_user_or_guest)):
+    import os
+    import secrets
+    import time
+    if (os.getenv("ENABLE_CHATGPT_CONNECT") != "true" or auth_info.get("is_guest")
+            or (request.headers.get("origin") and request.headers["origin"] not in config.allowed_origins)):
+        raise HTTPException(403, "ChatGPT connection disabled")
+    now = time.monotonic()
+    for key, (_, expiry) in list(_codex_tickets.items()):
+        if expiry <= now:
+            del _codex_tickets[key]
+    ticket = secrets.token_urlsafe(32)
+    _codex_tickets[ticket] = (auth_info["user_id"], now + 60)
+    return {"ticket": ticket}
+
+
+@router.websocket("/ws/codex-relay")
+async def codex_relay(websocket: WebSocket):
+    import os
+    import time
+    from codex_relay import serve
+    if (os.getenv("ENABLE_CHATGPT_CONNECT") != "true"
+            or websocket.headers.get("origin") not in config.allowed_origins):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    try:
+        ticket = await asyncio.wait_for(websocket.receive_text(), 10)
+    except (asyncio.TimeoutError, WebSocketDisconnect, KeyError):
+        return
+    user_id, expiry = _codex_tickets.pop(ticket, (None, 0))
+    if not user_id or expiry < time.monotonic() or _codex_connections.get(user_id, 0) >= 3:
+        await websocket.close(code=1008)
+        return
+    _codex_connections[user_id] = _codex_connections.get(user_id, 0) + 1
+    try:
+        await serve(websocket)
+    finally:
+        _codex_connections[user_id] -= 1
+        if not _codex_connections[user_id]:
+            del _codex_connections[user_id]
+
+
+@router.get("/api/codex/config")
+async def codex_config():
+    import os
+    return {"enabled": os.getenv("ENABLE_CHATGPT_CONNECT") == "true"}
