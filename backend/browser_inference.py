@@ -4,6 +4,7 @@ import concurrent.futures
 import uuid
 
 from fastapi import HTTPException
+from providers.responses import response_input
 
 _pending = {}
 
@@ -20,8 +21,9 @@ class BrowserInference:
         reply = self.loop.create_future()
         _pending[call_id] = (self.owner, reply)
         try:
-            await self.queue.put({"type": "codex_request", "id": call_id, "messages": messages})
-            return await asyncio.wait_for(reply, 150)
+            await self.queue.put({"type": "codex_request", "id": call_id, "payload": response_input(messages)})
+            # Allow the editor its 10-minute generation limit plus reply delivery.
+            return await asyncio.wait_for(reply, 630)
         finally:
             _pending.pop(call_id, None)
 
