@@ -50,7 +50,9 @@ async def test_agent_browser_roundtrip(mode, stub_compiler, monkeypatch):
                 continue
             calls += 1
             assert calls < 6
-            assert event["messages"]
+            assert event["payload"]["input"]
+            assert event["payload"]["store"] is False
+            assert event["payload"]["instructions"]
             with pytest.raises(HTTPException):
                 deliver(event["id"], ("eve", *owner[1:]), "wrong account")
             reply = {"thought":"done","done":True,"explanation":"A short article."}
