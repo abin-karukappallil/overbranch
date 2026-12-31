@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {loadModels} from "../../public/browser-codex/models.mjs";
+import {defaultChatGPTModel,loadModels} from "../../public/browser-codex/models.mjs";
 
 const upstream = status => new Response("Failed to list models: failed to list models: upstream returned "+status+": private detail",{status:502});
 const noop = async()=>{};
@@ -37,4 +37,12 @@ test("auth, permission, empty list and quota errors cannot claim cached access",
       noop,()=>assert.fail()),{modelStatus:status,message:"Model list failed"});
     assert.deepEqual(saved,[]);
   }
+});
+
+test("prefer Luna High after sign-in and only select available models",()=>{
+  const other = "gpt-6-luna-medium";
+  assert.equal(defaultChatGPTModel([other,"gpt-6-luna","gpt-6-luna-high"]),"gpt-6-luna-high");
+  assert.equal(defaultChatGPTModel([other,"luna-high"]),"luna-high");
+  assert.equal(defaultChatGPTModel([other,"gpt-6-luna"]),"gpt-6-luna");
+  assert.equal(defaultChatGPTModel([other]),other);
 });
