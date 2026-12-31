@@ -3,6 +3,7 @@
 import {useEffect, useRef, useState} from "react";
 import {toast} from "sonner";
 import {authFetch} from "@/lib/api-client";
+import {defaultChatGPTModel} from "../../public/browser-codex/models.mjs";
 import {forget, hasSession} from "../../public/browser-codex/vault.mjs";
 
 type Status = "offline" | "starting" | "verify" | "retryLogin" | "ready" | "failed";
@@ -118,7 +119,7 @@ export function useBrowserCodex(user:string | undefined, backend:string, select:
         setChallenge(undefined);
         setModels(data.models);
         setStatus("ready");
-        select("chatgpt:"+data.models[0]);
+        select("chatgpt:"+defaultChatGPTModel(data.models));
         setNotice([data.cached && "Using this session’s saved model list while ChatGPT’s catalog is unavailable.",
           !data.remembered && "Connected for this tab only."].filter(Boolean).join(" "));
         toast.success("ChatGPT connected");
