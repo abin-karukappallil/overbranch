@@ -85,6 +85,7 @@ import { EditorSearchBar } from "@/components/editor/EditorSearchBar";
 import { MobileEditorAssist } from "@/components/editor/MobileEditorAssist";
 import { CopyButton } from "@/components/editor/CopyButton";
 import { FileAnalyzerModal } from "@/components/editor/FileAnalyzerModal";
+import { useBrowserCodex } from "./useBrowserCodex";
 import { ApiSettingsModal } from "@/components/editor/ApiSettingsModal";
 import { Button } from "@/components/ui/button";
 import { CodeEditorSkeleton } from "@/components/ui/skeleton-loader";
@@ -146,6 +147,23 @@ interface EditorLayoutProps {
   projectId?: string;
   isGuest?: boolean;
   expiresAt?: string | null;
+}
+
+function ReplyModelLabel({ model }: { model: string }) {
+  const label = model.startsWith("chatgpt:")
+    ? "ChatGPT-" + model.slice("chatgpt:".length)
+        .replace(/^gpt(?=-|$)/i, "GPT")
+        .replace(/-([a-z])([a-z]+)(?=-(?:minimal|low|medium|high|xhigh|max)$)/, (_, first, rest) => "-" + first.toUpperCase() + rest)
+    : model;
+  return (
+    <span
+      title={model}
+      className="mt-1 inline-flex w-fit max-w-full rounded-md border border-ob-line bg-ob-raised px-2 py-0.5 font-mono text-[10px] leading-relaxed text-ob-muted"
+    >
+      <span className="sr-only">Responded with </span>
+      <span className="break-all">{label}</span>
+    </span>
+  );
 }
 
 interface ChatMessage {
@@ -923,13 +941,13 @@ export function EditorLayout({
         if (data?.providers && Array.isArray(data.providers) && data.providers.length > 0) {
           setAvailableModels(data.providers);
           if (data.defaultModel) {
-            setActiveModelName(data.defaultModel);
+            setActiveModelName(current => current || data.defaultModel);
           }
         } else if (Array.isArray(data) && data.length > 0) {
           setAvailableModels(data);
           const firstDefault = data.flatMap((g: any) => g.models).find((m: any) => m.default)?.id;
           if (firstDefault) {
-            setActiveModelName(firstDefault);
+            setActiveModelName(current => current || firstDefault);
           }
         }
       } catch (err) {
@@ -1006,6 +1024,18 @@ export function EditorLayout({
   // about the user is hardcoded or supplied by the collaboration layer itself.
   const { data: authSession } = authClient.useSession();
   const collabUser = authSession?.user;
+  const codex = useBrowserCodex(isGuestMode ? undefined : collabUser?.id, BACKEND_URL, setActiveModelName);
+  const editorModels = codex.enabled ? [{
+    name: "ChatGPT",
+    models: codex.models.length
+      ? [...codex.models.map(id => ({id: "chatgpt:" + id, label: "ChatGPT · " + id})),
+         {id: "connect-chatgpt", label: "Manage ChatGPT connection"}]
+      : [{id: "connect-chatgpt", label: "Connect ChatGPT"}],
+  }, ...availableModels] : availableModels;
+  const selectEditorModel = (id: string) => {
+    if (id === "connect-chatgpt") setIsApiSettingsOpen(true);
+    else setActiveModelName(id);
+  };
   const browserTex = useBrowserTex(projectId, collabUser?.id);
   useEffect(() => {
     setCompiledPdf(null);
@@ -2278,6 +2308,11 @@ export function EditorLayout({
   const sendPromptMessage = async (customPrompt?: string, modeOverride?: ChatMode) => {
     // "Ask AI to Fix" must run in Edit mode whatever the toggle says: in Ask mode the
     // agent cannot change the document, so the fix could never be applied.
+    const browserModel = activeModelName.startsWith("chatgpt:");
+    if (browserModel && codex.status !== "ready") {
+      setIsApiSettingsOpen(true);
+      return;
+    }
     const effectiveMode: ChatMode = modeOverride ?? chatMode;
     const rawUserText = customPrompt !== undefined ? customPrompt : chatInput;
     if ((!rawUserText.trim() && !hasAttachments) || isAgentThinking) return;
@@ -2330,6 +2365,7 @@ export function EditorLayout({
     // comment every 3s) for as long as the run is alive, so a slow run that keeps talking is
     // never aborted. Only a connection that has gone silent for AGENT_IDLE_TIMEOUT_MS is.
     const requestController = abortControllerRef.current;
+    let codexFailure = "";
     let idleTripped = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const armIdleTimer = () => {
@@ -2389,7 +2425,7 @@ export function EditorLayout({
                 label: m.label,
               }))
             : undefined,
-          api_keys: customApiKeys || undefined,
+          api_keys: browserModel ? undefined : customApiKeys || undefined,
         }),
       });
       armIdleTimer();
@@ -2443,6 +2479,27 @@ export function EditorLayout({
               try {
                 const parsed = JSON.parse(rawData);
 
+                if (currentEventType === "codex_request" && browserModel) {
+                  const progress = (message:string) => {
+                    if (requestController.signal.aborted || activeRequestIdRef.current !== reqId) return;
+                    setAgentProgressSteps(prev => [
+                      ...(prev.at(-1)?.step === "codex" ? prev.slice(0,-1) : prev),
+                      {step:"codex",message,icon:"brain"},
+                    ]);
+                  };
+                  void codex.respond(parsed, activeModelName.slice(8), projectId || "proj-default",
+                    reqId, requestController.signal, progress).catch((err:unknown) => {
+                      if (!requestController.signal.aborted && activeRequestIdRef.current === reqId) {
+                        codexFailure = err instanceof Error ? err.message : "Could not deliver the ChatGPT reply.";
+                        requestController.abort();
+                        void authFetch(BACKEND_URL+"/api/agent/stop", {
+                          method:"POST", headers:{"Content-Type":"application/json"},
+                          body:JSON.stringify({request_id:reqId}),
+                        }).catch(()=>{});
+                      }
+                    });
+                  continue;
+                }
                 if (currentEventType === "coverage_check" || parsed.type === "coverage_check") {
                   const total = parsed.total_chunks ?? 0;
                   const edited = parsed.edited_chunks ?? 0;
@@ -2584,6 +2641,7 @@ export function EditorLayout({
         try { reader.releaseLock(); } catch (_) { }
       }
 
+      if (codexFailure) throw new Error(codexFailure);
       if (sseError) throw sseError;
       if (!finalData) {
         // Fallback: check if we received any progress error or step
@@ -2657,7 +2715,8 @@ export function EditorLayout({
           text: responseText,
           time: assistantTime,
           mode: effectiveMode,
-          modelUsed: typeof data.model_used === "string" ? data.model_used : undefined,
+          modelUsed: typeof data.model_used === "string" && data.model_used
+            ? data.model_used : browserModel ? activeModelName : undefined,
           edits: editsList,
           editsFile: data.file || activeFilePath || "main.tex",
           isApplied: false,
@@ -2701,6 +2760,7 @@ export function EditorLayout({
       }
     } catch (err: any) {
       if (idleTimer) clearTimeout(idleTimer);
+      if (codexFailure) err = new Error(codexFailure);
       if (err.name === "AbortError") {
         console.log("AI Agent chat request aborted.", idleTripped ? "(connection went silent)" : "(stopped)");
         setMessages((prev) => [
@@ -3736,7 +3796,7 @@ export function EditorLayout({
           <button
             onClick={() => setIsApiSettingsOpen(true)}
             className="hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-ob-line bg-ob-card text-ob-muted transition-colors hover:bg-ob-raised hover:text-ob-text sm:flex"
-            title="API keys and settings"
+            title="ChatGPT and API settings"
           >
             <Settings2 className="size-3.5" />
           </button>
@@ -3976,8 +4036,8 @@ export function EditorLayout({
                     <div className="flex min-w-0 items-center gap-1.5">
                       <ModelSelector
                         activeModelName={activeModelName}
-                        onSelectModel={setActiveModelName}
-                        availableModels={availableModels}
+                        onSelectModel={selectEditorModel}
+                        availableModels={editorModels}
                         disabled={isAgentThinking}
                       />
                     </div>
@@ -4019,11 +4079,7 @@ export function EditorLayout({
                         <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                       )}
                       {renderMessageEditsCard(m)}
-                      {m.sender === "assistant" && m.modelUsed && (
-                        <span className="mt-1 break-all text-[10px] leading-relaxed text-ob-muted">
-                          Model: {m.modelUsed}
-                        </span>
-                      )}
+                      {m.sender === "assistant" && m.modelUsed && <ReplyModelLabel model={m.modelUsed} />}
                     </div>
                   ))}
                   {isAgentThinking && (
@@ -4295,8 +4351,8 @@ export function EditorLayout({
               <div className="flex min-w-0 items-center gap-1.5">
                 <ModelSelector
                   activeModelName={activeModelName}
-                  onSelectModel={setActiveModelName}
-                  availableModels={availableModels}
+                  onSelectModel={selectEditorModel}
+                  availableModels={editorModels}
                   disabled={isAgentThinking}
                 />
               </div>
@@ -4329,11 +4385,7 @@ export function EditorLayout({
                   <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                 )}
                 {renderMessageEditsCard(m)}
-                {m.sender === "assistant" && m.modelUsed && (
-                  <span className="mt-1 break-all text-[10px] leading-relaxed text-ob-muted">
-                    Model: {m.modelUsed}
-                  </span>
-                )}
+                {m.sender === "assistant" && m.modelUsed && <ReplyModelLabel model={m.modelUsed} />}
               </div>
             ))}
             {isAgentThinking && (
@@ -4483,7 +4535,10 @@ export function EditorLayout({
       )}
 
       {isApiSettingsOpen && (
-        <ApiSettingsModal onClose={() => setIsApiSettingsOpen(false)} />
+        <ApiSettingsModal codex={codex} onDisconnect={() => {
+          void codex.disconnect();
+          if (activeModelName.startsWith("chatgpt:")) setActiveModelName("");
+        }} onClose={() => setIsApiSettingsOpen(false)} />
       )}
 
       {browserTex.enabled && !browserTex.packageProgress && browserTex.logOpen && browserTex.report && (
