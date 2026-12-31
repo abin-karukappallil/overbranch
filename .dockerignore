@@ -23,3 +23,4 @@ backend/bench/editable
 
 # Host browser TeX artifacts independently of the application image
 public/browser-tex/runtime/
+public/browser-codex/runtime/
