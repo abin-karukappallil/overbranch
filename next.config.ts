@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/editor/:path*", headers: [{ key: "Cross-Origin-Opener-Policy", value: "same-origin" }, embedderPolicy] },
       { source: "/browser-tex/:path*", headers: [embedderPolicy] },
+      { source: "/browser-codex/:path*", headers: [embedderPolicy] },
     ];
   },
   allowedDevOrigins: ["20.193.136.181"],
