@@ -1,5 +1,6 @@
 "use client";
 
+import { ChatGPTLogo } from "./ChatGPTLogo";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { ChevronDown, Search, X, Check, Bot } from "lucide-react";
 
@@ -132,11 +133,11 @@ export function ModelSelector({
         } ${triggerClassName}`}
         title={`AI model: ${activeLabel}`}
       >
-        <span
+        {activeModelName.startsWith("chatgpt:") && !disabled ? <ChatGPTLogo /> : <span
           className={`size-1.5 shrink-0 rounded-full ${
             disabled ? "bg-ob-warn animate-pulse" : "bg-ob-accent"
           }`}
-        />
+        />}
         <span className="truncate max-w-[85px] sm:max-w-[115px]">
           {disabled ? "Thinking\u2026" : activeLabel}
         </span>
@@ -207,9 +208,10 @@ export function ModelSelector({
                               : "text-ob-text-2 hover:bg-ob-raised hover:text-ob-text"
                           }`}
                         >
-                          <span className="truncate">
-                            {model.label}
-                            {model.default ? " (default)" : ""}
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            {group.name === "ChatGPT" && <ChatGPTLogo />}
+                            <span className="truncate">{model.label}
+                            {model.default ? " (default)" : ""}</span>
                           </span>
                           {isSelected && (
                             <Check className="size-3.5 shrink-0 text-ob-accent" />
@@ -294,9 +296,10 @@ export function ModelSelector({
                                 : "text-ob-text-2 hover:bg-ob-raised hover:text-ob-text"
                             }`}
                           >
-                            <span className="truncate">
-                              {model.label}
-                              {model.default ? " (default)" : ""}
+                            <span className="flex min-w-0 items-center gap-1.5">
+                              {group.name === "ChatGPT" && <ChatGPTLogo />}
+                              <span className="truncate">{model.label}
+                              {model.default ? " (default)" : ""}</span>
                             </span>
                             {isSelected && (
                               <Check className="size-4 shrink-0 text-ob-accent" />
