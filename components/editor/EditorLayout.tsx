@@ -9,6 +9,7 @@ import Link from "next/link";
 import { paperPreviewQueryKey } from "@/components/dashboard/use-paper-preview";
 import {
   ArrowLeft,
+  Globe,
   FolderGit2,
   FileCode2,
   Eye,
@@ -85,7 +86,7 @@ import { EditorSearchBar } from "@/components/editor/EditorSearchBar";
 import { MobileEditorAssist } from "@/components/editor/MobileEditorAssist";
 import { CopyButton } from "@/components/editor/CopyButton";
 import { FileAnalyzerModal } from "@/components/editor/FileAnalyzerModal";
-import { useBrowserCodex } from "./useBrowserCodex";
+import { useBrowserCodex, type SearchResult } from "./useBrowserCodex";
 import { ApiSettingsModal } from "@/components/editor/ApiSettingsModal";
 import { Button } from "@/components/ui/button";
 import { CodeEditorSkeleton } from "@/components/ui/skeleton-loader";
@@ -107,6 +108,7 @@ import { OverBranchLogo } from "@/components/ui/OverBranchLogo";
 import { ChatModeToggle, type ChatMode } from "@/components/editor/ChatModeToggle";
 import { EditHistoryStore, type EditHistory } from "@/lib/EditHistoryStore";
 import { ChatMessageContent } from "@/components/editor/ChatMessageContent";
+import { WebSearchSwitch, useWebSearchPreference } from "./WebSearchSwitch";
 import { AgentReasoningWindow } from "@/components/editor/AgentReasoningWindow";
 import { computeContentHash, getCachedDocumentChunks, setCachedDocumentChunks } from "@/lib/IndexedDBEmbeddingCache";
 import { authFetch } from "@/lib/api-client";
@@ -166,6 +168,23 @@ function ReplyModelLabel({ model }: { model: string }) {
   );
 }
 
+function WebSources({ result }: { result: SearchResult }) {
+  if (!result.searched && !result.sources.length) return null;
+  const sources = result.sources.filter(source => /^https?:\/\//i.test(source.url));
+  return (
+    <div className="mt-1 space-y-1 text-[11px] leading-relaxed text-ob-text-2">
+      <span className="flex items-center gap-1">
+        <Globe className="size-3" />
+        {sources.length ? "Web sources" : "Web search reported · No citations returned"}
+      </span>
+      {sources.map(({url,title}) => (
+        <a key={url} href={url} target="_blank" rel="noopener noreferrer"
+          title={url} className="block break-words text-ob-accent underline underline-offset-2">{title}</a>
+      ))}
+    </div>
+  );
+}
+
 interface ChatMessage {
   id: string;
   sender: "user" | "assistant";
@@ -173,6 +192,7 @@ interface ChatMessage {
   time: string;
   mode?: ChatMode;
   modelUsed?: string;
+  webSearch?: SearchResult;
   edits?: EditItem[];
   /** The file these edits were computed against; they may only be applied to it. */
   editsFile?: string;
@@ -550,7 +570,7 @@ export function EditorLayout({
   const [isFileAnalyzerOpen, setIsFileAnalyzerOpen] = useState<boolean>(false);
   const [isApiSettingsOpen, setIsApiSettingsOpen] = useState<boolean>(false);
   const [activeModelName, setActiveModelName] = useState<string>("");
-  const [agentProgressSteps, setAgentProgressSteps] = useState<{ step: string; message: string; icon: string }[]>([]);
+  const [agentProgressSteps, setAgentProgressSteps] = useState<{ step: string | number; message: string; icon: string }[]>([]);
   const [filesRefreshTrigger, setFilesRefreshTrigger] = useState<number>(0);
   const [pdfImportOpen, setPdfImportOpen] = useState(false);
   const [pdfImportJobId, setPdfImportJobId] = useState<string | null>(null);
@@ -1025,6 +1045,10 @@ export function EditorLayout({
   const { data: authSession } = authClient.useSession();
   const collabUser = authSession?.user;
   const codex = useBrowserCodex(isGuestMode ? undefined : collabUser?.id, BACKEND_URL, setActiveModelName);
+  const webSearch = useWebSearchPreference(collabUser?.id);
+  const searchSwitch = codex.status === "ready" && activeModelName.startsWith("chatgpt:") && (
+    <WebSearchSwitch {...webSearch} disabled={isAgentThinking} />
+  );
   const editorModels = codex.enabled ? [{
     name: "ChatGPT",
     models: codex.models.length
@@ -1395,8 +1419,8 @@ export function EditorLayout({
   // Last (file, content) handleCodeChange acted on, to collapse the duplicate
   // notifications the two shared-model editors produce for one edit.
   const lastCodeChangeRef = useRef<string | null>(null);
-  const chatEndRef = useRef<HTMLDivElement>(null);
-  const mobileChatEndRef = useRef<HTMLDivElement>(null);
+  const chatScrollRef = useRef<HTMLDivElement>(null);
+  const mobileChatScrollRef = useRef<HTMLDivElement>(null);
 
   // Render 403 Forbidden Access Denied screen if user lacks authorization
   if (projectId && isProjectError) {
@@ -1420,9 +1444,11 @@ export function EditorLayout({
 
   // Auto-scroll chat window to bottom when new messages, thinking state, diffs, or agent progress steps update
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    mobileChatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, isAgentThinking, diffData, agentProgressSteps.length]);
+    // scrollIntoView also scrolls the split workspace and can move every pane off screen.
+    for (const panel of [chatScrollRef.current, mobileChatScrollRef.current]) {
+      if (panel?.clientHeight) panel.scrollTo({ top: panel.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages, isAgentThinking, diffData, agentProgressSteps.length, activeMobileTab]);
 
   // Inline review: the pending proposal drawn in the editor — removed lines red,
   // added lines green beneath them, Accept / Reject per change. The document is
@@ -2366,6 +2392,8 @@ export function EditorLayout({
     // never aborted. Only a connection that has gone silent for AGENT_IDLE_TIMEOUT_MS is.
     const requestController = abortControllerRef.current;
     let codexFailure = "";
+    const searchResult: SearchResult | undefined = browserModel && webSearch.enabled
+      ? {searched:false, sources:[]} : undefined;
     let idleTripped = false;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
     const armIdleTimer = () => {
@@ -2488,7 +2516,7 @@ export function EditorLayout({
                     ]);
                   };
                   void codex.respond(parsed, activeModelName.slice(8), projectId || "proj-default",
-                    reqId, requestController.signal, progress).catch((err:unknown) => {
+                    reqId, requestController.signal, progress, searchResult).catch((err:unknown) => {
                       if (!requestController.signal.aborted && activeRequestIdRef.current === reqId) {
                         codexFailure = err instanceof Error ? err.message : "Could not deliver the ChatGPT reply.";
                         requestController.abort();
@@ -2715,6 +2743,7 @@ export function EditorLayout({
           text: responseText,
           time: assistantTime,
           mode: effectiveMode,
+          webSearch: searchResult,
           modelUsed: typeof data.model_used === "string" && data.model_used
             ? data.model_used : browserModel ? activeModelName : undefined,
           edits: editsList,
@@ -3819,7 +3848,7 @@ export function EditorLayout({
       </header>
 
       {/* Desktop Main Split Workspace */}
-      <div className="hidden xl:flex flex-1 overflow-hidden relative min-h-0 min-w-0">
+      <div className="hidden xl:flex flex-1 overflow-clip relative min-h-0 min-w-0">
         <div className="w-full h-full flex overflow-hidden min-h-0 min-w-0">
           {/* Panel 1 (Far Left): Project Files & Asset Panel */}
           <ProjectFilesPanel
@@ -4042,10 +4071,11 @@ export function EditorLayout({
                       />
                     </div>
                   </div>
+                  {searchSwitch}
                 </div>
 
                 {/* Chat Message Stream */}
-                <div className="flex-1 space-y-3 overflow-y-auto pr-1 font-mono">
+                <div ref={chatScrollRef} className="relative min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 font-mono">
                   {messages.map((m) => (
                     <div
                       key={m.id}
@@ -4078,6 +4108,7 @@ export function EditorLayout({
                       ) : (
                         <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                       )}
+                      {m.sender === "assistant" && m.webSearch && <WebSources result={m.webSearch} />}
                       {renderMessageEditsCard(m)}
                       {m.sender === "assistant" && m.modelUsed && <ReplyModelLabel model={m.modelUsed} />}
                     </div>
@@ -4089,7 +4120,6 @@ export function EditorLayout({
                       compact
                     />
                   )}
-                  <div ref={chatEndRef} />
                 </div>
 
                 {/* Review bar for the pending AI proposal */}
@@ -4357,9 +4387,10 @@ export function EditorLayout({
                 />
               </div>
             </div>
+            {searchSwitch}
           </div>
 
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 font-mono text-xs">
+          <div ref={mobileChatScrollRef} className="relative min-h-0 flex-1 space-y-3 overflow-y-auto pr-1 font-mono text-xs">
             {messages.map((m) => (
               <div
                 key={m.id}
@@ -4384,6 +4415,7 @@ export function EditorLayout({
                 ) : (
                   <p className="break-words whitespace-pre-wrap text-xs leading-relaxed text-ob-text">{m.text}</p>
                 )}
+                {m.sender === "assistant" && m.webSearch && <WebSources result={m.webSearch} />}
                 {renderMessageEditsCard(m)}
                 {m.sender === "assistant" && m.modelUsed && <ReplyModelLabel model={m.modelUsed} />}
               </div>
@@ -4394,7 +4426,6 @@ export function EditorLayout({
                 onStop={handleStopAgentResponse}
               />
             )}
-            <div ref={mobileChatEndRef} />
           </div>
 
           <ChatAttachments
