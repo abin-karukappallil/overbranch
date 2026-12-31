@@ -1,3 +1,10 @@
+export function defaultChatGPTModel(ids) {
+  return ids.find(id => id === "gpt-6-luna-high")
+    ?? ids.find(id => /(^|-)luna-high$/i.test(id))
+    ?? ids.find(id => /(^|-)luna$/i.test(id))
+    ?? ids[0];
+}
+
 // The guest wraps upstream failures in HTTP 502. Only extract the status,
 // never forward the upstream body (which may contain account details).
 async function list(request) {
