@@ -27,11 +27,11 @@ const STATUS_LABEL: Record<string, string> = {
 const ACTIVE = new Set(["generating", "compiling", "repairing", "verifying", "rerunning"]);
 
 function statusTone(status: string) {
-  if (status === "done") return "text-emerald-300 bg-emerald-500/10 border-emerald-500/25";
-  if (status === "failed") return "text-rose-300 bg-rose-500/10 border-rose-500/25";
-  if (status === "fallback" || status === "below_threshold") return "text-amber-300 bg-amber-500/10 border-amber-500/25";
-  if (ACTIVE.has(status)) return "text-[#C7CAD1] bg-[#5E6AD2]/15 border-[#5E6AD2]/30";
-  return "text-[#8A8F98] bg-[#191A1B] border-[#23252A]";
+  if (status === "done") return "text-ob-positive bg-emerald-500/10 border-emerald-500/25";
+  if (status === "failed") return "text-ob-negative bg-rose-500/10 border-rose-500/25";
+  if (status === "fallback" || status === "below_threshold") return "text-ob-warn bg-amber-500/10 border-amber-500/25";
+  if (ACTIVE.has(status)) return "text-ob-text-2 bg-ob-accent/15 border-ob-accent/30";
+  return "text-ob-text-2 bg-ob-raised border-ob-line";
 }
 
 export function PageGrid({
@@ -65,15 +65,15 @@ export function PageGrid({
                 onClick={() => onFocus?.(p.number)}
                 className={`px-2.5 py-1.5 rounded-md border text-[11px] flex items-center justify-between gap-2 text-left ${
                   focused === p.number
-                    ? "border-[#5E6AD2] bg-[#5E6AD2]/10"
+                    ? "border-ob-accent bg-ob-accent/10"
                     : active
-                    ? "border-[#5E6AD2]/40 bg-[#5E6AD2]/8"
-                    : "border-[#23252A] bg-[#191A1B]/60"
+                    ? "border-ob-accent/40 bg-ob-accent/8"
+                    : "border-ob-line bg-ob-raised/60"
                 }`}
                 title={(p.warnings || []).join("\n")}
               >
-                <span className="text-[#8A8F98]">p.{p.number}{p.fallback ? " ·" : ""}</span>
-                <span className={`font-mono tabular-nums ${p.similarity == null ? "text-[#62666D]" : ok ? "text-emerald-400" : "text-amber-400"}`}>
+                <span className="text-ob-text-2">p.{p.number}{p.fallback ? " ·" : ""}</span>
+                <span className={`font-mono tabular-nums ${p.similarity == null ? "text-ob-muted" : ok ? "text-ob-positive" : "text-ob-warn"}`}>
                   {p.similarity != null ? pct(p.text_coverage ?? p.similarity) : STATUS_LABEL[p.status] || p.status}
                 </span>
               </button>
@@ -88,7 +88,7 @@ export function PageGrid({
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <SectionLabel icon={<Layers className="w-3.5 h-3.5" />}>Pages</SectionLabel>
-        <span className="text-[10px] text-[#62666D]">{onFocus ? "Match % · click a page to compare" : "Match %"}</span>
+        <span className="text-[10px] text-ob-muted">{onFocus ? "Match % · click a page to compare" : "Match %"}</span>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-56 overflow-y-auto pr-1">
         {pages.map((p) => {
@@ -109,15 +109,15 @@ export function PageGrid({
               aria-pressed={focused === p.number}
               className={`px-2.5 py-2 rounded-md border text-[11px] text-left space-y-1 transition-colors min-w-0 ${
                 focused === p.number
-                  ? "border-[#5E6AD2] bg-[#5E6AD2]/10"
+                  ? "border-ob-accent bg-ob-accent/10"
                   : ACTIVE.has(p.status)
-                  ? "border-[#5E6AD2]/40 bg-[#5E6AD2]/5 hover:border-[#5E6AD2]/70"
-                  : "border-[#23252A] bg-[#191A1B]/60 hover:border-[#3B3D45]"
+                  ? "border-ob-accent/40 bg-ob-accent/5 hover:border-ob-accent/70"
+                  : "border-ob-line bg-ob-raised/60 hover:border-ob-line"
               }`}
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[#C7CAD1] font-medium">p.{p.number}</span>
-                <span className={`font-mono tabular-nums ${p.similarity == null ? "text-[#62666D]" : p.similarity >= 0.85 ? "text-emerald-400" : "text-amber-400"}`}>
+                <span className="text-ob-text-2 font-medium">p.{p.number}</span>
+                <span className={`font-mono tabular-nums ${p.similarity == null ? "text-ob-muted" : p.similarity >= 0.85 ? "text-ob-positive" : "text-ob-warn"}`}>
                   {pct(p.similarity, 0)}
                 </span>
               </div>
@@ -126,17 +126,17 @@ export function PageGrid({
                   {STATUS_LABEL[p.status] || p.status}
                 </span>
                 {imageFallback && (
-                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-amber-300 bg-amber-500/10 border-amber-500/25">
+                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-ob-warn bg-amber-500/10 border-amber-500/25">
                     page image
                   </span>
                 )}
                 {p.fallback === "layout" && (
-                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-amber-300 bg-amber-500/10 border-amber-500/25">
+                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-ob-warn bg-amber-500/10 border-amber-500/25">
                     positioned
                   </span>
                 )}
                 {lowConf.length > 0 && (
-                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-rose-300 bg-rose-500/10 border-rose-500/25">
+                  <span className="px-1.5 py-px rounded border text-[9px] uppercase tracking-wide text-ob-negative bg-rose-500/10 border-rose-500/25">
                     low confidence
                   </span>
                 )}
