@@ -6,12 +6,9 @@ import { useRouter } from "next/navigation";
 import {
   FileText,
   ArrowRight,
-  ShieldCheck,
   Clock,
   RotateCw,
-  Zap,
   ExternalLink,
-  Gauge,
 } from "lucide-react";
 import { OverBranchLogo } from "@/components/ui/OverBranchLogo";
 import { authClient } from "@/lib/auth-client";
@@ -76,8 +73,8 @@ export default function ConvertPage() {
 
   if (isAuthPending || authSession?.user) {
     return (
-      <div className="min-h-screen bg-zinc-950 flex flex-col items-center justify-center text-zinc-400 gap-3">
-        <RotateCw className="w-6 h-6 animate-spin text-indigo-400" />
+      <div className="ob-app min-h-dvh bg-ob-bg flex flex-col items-center justify-center text-ob-text-2 gap-3">
+        <RotateCw className="w-6 h-6 animate-spin text-ob-accent" />
         <p className="text-xs font-mono">
           {authSession?.user ? "Redirecting to Dashboard PDF Workspace..." : "Verifying session..."}
         </p>
@@ -86,14 +83,13 @@ export default function ConvertPage() {
   }
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col selection:bg-indigo-500/30 selection:text-indigo-400">
+    <div className="ob-app min-h-dvh bg-ob-bg text-ob-text flex flex-col selection:bg-ob-accent/30 selection:text-ob-accent">
       {/* Top Navigation */}
-      <header className="h-16 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md px-4 sm:px-8 flex items-center justify-between sticky top-0 z-50">
+      <header className="h-16 border-b border-ob-line/80 bg-ob-bg/80 backdrop-blur-md px-4 sm:px-8 flex items-center justify-between sticky top-0 z-50">
         <div className="flex items-center gap-3">
           <Link href="/" className="flex items-center gap-2.5 hover:opacity-90 transition-opacity">
             <OverBranchLogo size="sm" colored showBeta />
           </Link>
-          <div className="h-4 w-px bg-zinc-800 hidden sm:block" />
         </div>
 
         <div className="flex items-center gap-3">
@@ -101,21 +97,20 @@ export default function ConvertPage() {
             href="https://github.com/abin-karukappallil/overbranch/issues"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-zinc-800 bg-zinc-900/60 hover:bg-zinc-900 text-[11px] text-zinc-400 hover:text-amber-300 font-mono transition-colors"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-ob-line bg-ob-card/60 hover:bg-ob-card text-[11px] text-ob-text-2 hover:text-ob-warn font-mono transition-colors"
             title="OverBranch is in active Beta — Report any bugs on GitHub Issues"
           >
-            <span className="text-[9px] font-mono font-bold text-amber-300 bg-amber-400/10 border border-amber-400/20 px-1 py-0.5 rounded">BETA</span>
-            <span>Report Bug</span>
+            <span>Report a bug</span>
           </a>
           <Link
             href="/login"
-            className="text-xs font-mono text-zinc-400 hover:text-white transition-colors px-3 py-1.5 rounded-lg"
+            className="text-xs font-mono text-ob-text-2 hover:text-ob-text transition-colors px-3 py-1.5 rounded-lg"
           >
             Sign In
           </Link>
           <Link
             href="/register"
-            className="text-xs font-mono font-bold bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-2 rounded-xl shadow-sm shadow-indigo-500/20 border border-indigo-700 transition-all flex items-center gap-1.5"
+            className="text-xs font-mono font-bold bg-ob-accent hover:bg-ob-accent-hover text-ob-on-accent px-4 py-2 rounded-xl shadow-sm shadow-ob-accent/20 border border-ob-accent transition-all flex items-center gap-1.5"
           >
             <span>Create Account</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -124,49 +119,29 @@ export default function ConvertPage() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 flex flex-col justify-center">
-        {/* Header Hero */}
-        <div className="text-center space-y-3 mb-8">
-          <h1 className="text-2xl sm:text-4xl font-archivo font-black uppercase tracking-tight text-white flex items-center justify-center gap-2.5 flex-wrap">
-            <span>Convert a PDF to <span className="text-indigo-400">LaTeX</span></span>
-            <span className="text-xs sm:text-sm font-mono font-black uppercase px-2 py-0.5 rounded bg-zinc-800 text-indigo-400 border border-zinc-700 tracking-wider">
-              BETA
-            </span>
-          </h1>
-
-          <p className="text-xs sm:text-sm text-zinc-400 max-w-xl mx-auto font-sans leading-relaxed">
-            Your PDF is rebuilt as editable LaTeX that follows the original layout as closely as possible — headings, paragraphs, lists, tables, math and images, with the fonts, colours and sizes kept where they can be. Every page is compiled and compared with the original, and the report shows the match score per page. Closest match, not pixel-exact. (A coordinate-positioned layout mode, harder to edit, is also available.)
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 flex flex-col">
+        <div className="mb-7">
+          <h1 className="font-ob-title text-4xl sm:text-5xl tracking-tight">PDF to LaTeX</h1>
+          <p className="mt-2 text-sm text-ob-text-2">
+            Turn your PDF into an editable project, then compare the compiled pages with the original.
           </p>
-
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-[11px] font-mono text-zinc-400">
-            <span className="text-indigo-400 font-bold">⚠️ Beta Feature:</span>
-            <span>Encountering bugs or formatting issues? Please</span>
-            <a
-              href="https://github.com/abin-karukappallil/overbranch/issues"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-indigo-400 underline font-bold"
-            >
-              report on GitHub Issues →
-            </a>
-          </div>
         </div>
 
         {/* Existing Active Project Banner */}
         {quotaStatus?.active_project && (
-          <div className="mb-6 p-4 rounded-2xl bg-zinc-900/90 border border-indigo-500/30 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="mb-6 p-4 rounded-2xl bg-ob-card/90 border border-ob-accent/30 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3 text-left">
-              <div className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-400">
+              <div className="p-2.5 rounded-xl bg-ob-accent/15 border border-ob-accent/30 text-ob-accent">
                 <FileText className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-mono text-indigo-400 uppercase font-bold tracking-wider">
+                <div className="text-xs font-mono text-ob-accent uppercase font-bold tracking-wider">
                   Active Guest Project Found
                 </div>
-                <div className="text-sm font-archivo font-bold text-white">
+                <div className="text-sm font-archivo font-bold text-ob-text">
                   {quotaStatus.active_project.name}
                 </div>
-                <div className="text-[11px] text-zinc-400 font-mono">
+                <div className="text-[11px] text-ob-text-2 font-mono">
                   Expires in ~{Math.ceil(quotaStatus.active_project.seconds_remaining / 3600)}h
                 </div>
               </div>
@@ -174,7 +149,7 @@ export default function ConvertPage() {
 
             <Link
               href={`/editor/${quotaStatus.active_project.project_id}`}
-              className="w-full sm:w-auto px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-mono font-bold text-xs rounded-xl shadow-sm shadow-indigo-500/20 border border-indigo-700 transition-all flex items-center justify-center gap-2"
+              className="w-full sm:w-auto px-4 py-2 bg-ob-accent hover:bg-ob-accent-hover text-ob-on-accent font-mono font-bold text-xs rounded-xl shadow-sm shadow-ob-accent/20 border border-ob-accent transition-all flex items-center justify-center gap-2"
             >
               <span>Resume in Editor</span>
               <ExternalLink className="w-3.5 h-3.5" />
@@ -184,16 +159,16 @@ export default function ConvertPage() {
 
         {/* Quota Exhausted Card */}
         {isQuotaReached ? (
-          <div className="p-6 sm:p-8 rounded-3xl border border-amber-500/30 bg-zinc-900/90 shadow-2xl text-center space-y-5">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400">
+          <div className="p-6 sm:p-8 rounded-xl border border-amber-500/30 bg-ob-card/90 shadow-sm text-center space-y-5">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-ob-warn">
               <Clock className="w-7 h-7" />
             </div>
 
             <div className="space-y-2 max-w-md mx-auto">
-              <h3 className="text-xl font-archivo font-black uppercase text-white">
+              <h3 className="text-xl font-archivo font-black uppercase text-ob-text">
                 Daily Guest Limit Reached
               </h3>
-              <p className="text-xs text-zinc-400 leading-relaxed font-sans">
+              <p className="text-xs text-ob-text-2 leading-relaxed font-sans">
                 {quotaStatus?.reason || "Guest conversions are capped at 1 document per 24 hours per device to maintain GPU availability."}
               </p>
             </div>
@@ -201,14 +176,14 @@ export default function ConvertPage() {
             <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
               <Link
                 href="/register"
-                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-mono font-bold text-xs uppercase tracking-wider shadow-sm shadow-indigo-500/20 border border-indigo-700 transition-all flex items-center justify-center gap-2"
+                className="w-full sm:w-auto px-6 py-3 rounded-xl bg-ob-accent hover:bg-ob-accent-hover text-ob-on-accent font-mono font-bold text-xs uppercase tracking-wider shadow-sm shadow-ob-accent/20 border border-ob-accent transition-all flex items-center justify-center gap-2"
               >
                 <span>Create Free Account for Unlimited Access</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 href="/login"
-                className="w-full sm:w-auto px-5 py-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-mono text-xs border border-zinc-700 transition-colors"
+                className="w-full sm:w-auto px-5 py-3 rounded-xl bg-ob-raised hover:bg-ob-line text-ob-text font-mono text-xs border border-ob-line transition-colors"
               >
                 Sign In
               </Link>
@@ -229,38 +204,6 @@ export default function ConvertPage() {
           />
         )}
 
-        {/* Technical Architecture Guarantees */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-8">
-          <div className="p-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-white">
-              <Zap className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Actually Editable</span>
-            </div>
-            <p className="text-[11px] text-zinc-400 font-sans leading-relaxed">
-              Real LaTeX structure — \section, itemize, tabular, \textcolor — not text pinned to coordinates. Edit and recompile like any document you wrote yourself.
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-white">
-              <Gauge className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Measured Fidelity</span>
-            </div>
-            <p className="text-[11px] text-zinc-400 font-sans leading-relaxed">
-              Each page is compiled and measured against the source (visual match and text coverage) — not prompt promises. The report shows the score per page and flags low-confidence pages; the result is the closest match, not a pixel-exact copy.
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl border border-zinc-800/80 bg-zinc-900/50 space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-mono font-bold text-white">
-              <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Seamless Migration</span>
-            </div>
-            <p className="text-[11px] text-zinc-400 font-sans leading-relaxed">
-              Sign up at any time to automatically migrate your temporary guest project into your personal account with full edit history preserved.
-            </p>
-          </div>
-        </div>
       </main>
     </div>
   );
