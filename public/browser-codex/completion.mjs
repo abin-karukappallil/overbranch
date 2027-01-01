@@ -1,7 +1,19 @@
 // Only a terminal Responses event can release a tool call to the agent.
-function completedText(response, deltas = "") {
+function completedText(response, deltas = "", finished = []) {
   if (!response || response.error || (response.status && response.status !== "completed"))
     throw new Error("Incomplete response");
+  const calls = response.output?.filter(item => item.type === "function_call") || [];
+  if (calls.length || finished.length) {
+    const tool_calls = (calls.length ? calls : finished).map(item => {
+      if (!item.name || (item.status && item.status !== "completed"))
+        throw new Error("Incomplete function call");
+      const args = JSON.parse(item.arguments);
+      if (!args || typeof args !== "object" || Array.isArray(args))
+        throw new Error("Invalid function arguments");
+      return {name:item.name, arguments:args};
+    });
+    return JSON.stringify({tool_calls});
+  }
   const text = response.output_text || response.output
     ?.filter(item => item.type === "message")
     .flatMap(item => item.content)
@@ -31,8 +43,10 @@ export async function readCompletion(response, onProgress, observe = () => {}, a
   }
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const finished = [];
   let buffer = "";
   let content = "";
+  let argumentLength = 0;
   // vm.fetch can leave a pending body read after headers have arrived.
   // Cancel the reader directly on Stop or a transport timeout.
   let stalled = false, deadline;
@@ -66,7 +80,13 @@ export async function readCompletion(response, onProgress, observe = () => {}, a
           throw new Error("Incomplete generation");
         if (event.type === "response.completed" ||
             (event.type === "response.done" && event.response?.status === "completed"))
-          return completedText(event.response, content);
+          return completedText(event.response, content, finished);
+        if (event.type === "response.output_item.done" && event.item?.type === "function_call")
+          finished.push(event.item);
+        if (event.type === "response.function_call_arguments.delta" && event.delta) {
+          watchProgress();
+          onProgress(content.length + (argumentLength += event.delta.length));
+        }
         // Some models send a preamble before switching to research or
         // reasoning. Those phases have their own progress, not text deltas.
         if (content && (event.type === "response.web_search_call.searching" ||
