@@ -16,6 +16,7 @@ import {
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ProjectCard, useProjectSelection } from "@/components/dashboard/ProjectCard";
 import { PaperSheet } from "@/components/dashboard/PaperSheet";
 import { useProjectList } from "@/components/dashboard/use-project-list";
 import { ProjectCardSkeleton } from "@/components/ui/skeleton-loader";
@@ -75,46 +76,6 @@ function IconAction({
   );
 }
 
-/** A proof sheet on the desk, with the name under it. The whole card opens the editor. */
-function ProjectCard({ project, children }: { project: any; children: React.ReactNode }) {
-  const hasTemplate = project.template && project.template !== "None";
-  return (
-    <article className="group relative flex flex-row overflow-hidden rounded-xl border border-ob-line bg-ob-card transition-colors hover:border-ob-text/15 sm:flex-col">
-      {/* A full document navigation applies the editor's isolation headers on entry. */}
-      <a
-        href={`/editor/${encodeURIComponent(project.id)}`}
-        aria-label={`Open ${project.name}`}
-        title={project.name}
-        className="absolute inset-0 z-[1] rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-      />
-      <div className="flex w-28 shrink-0 items-center justify-center border-r border-ob-line bg-ob-deep py-3 sm:h-48 sm:w-auto sm:border-r-0 sm:border-b sm:py-0">
-        <PaperSheet
-          projectId={project.id}
-          template={project.template}
-          seed={project.id}
-          size="responsive"
-          className="sm:group-hover:-translate-y-0.5"
-        />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col p-4">
-        <h3 className="line-clamp-2 text-[15px] leading-[22px] font-medium text-ob-text">
-          {project.name}
-        </h3>
-        {project.description && (
-          <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-ob-text-2">{project.description}</p>
-        )}
-        <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-          <span className="min-w-0 truncate font-mono text-xs text-ob-muted">
-            {hasTemplate ? `${project.template} · ` : ""}
-            {project.role}
-          </span>
-          <div className="relative z-10 -mr-2 flex shrink-0 items-center">{children}</div>
-        </div>
-      </div>
-    </article>
-  );
-}
-
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -125,7 +86,6 @@ function DashboardContent() {
   const [zipModalOpen, setZipModalOpen] = useState(false);
   const importedProjectId = useRef<string | null>(null);
   const [newProjName, setNewProjName] = useState("");
-  const [deleteConfirmProj, setDeleteConfirmProj] = useState<any | null>(null);
   const [leaveConfirmProj, setLeaveConfirmProj] = useState<any | null>(null);
 
   useEffect(() => {
@@ -162,17 +122,6 @@ function DashboardContent() {
     },
   });
 
-  const deleteMutation = trpc.projects.deleteProject.useMutation({
-    onSuccess: () => {
-      toast.success("Project deleted");
-      setDeleteConfirmProj(null);
-      utils.projects.invalidate();
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to delete project");
-    },
-  });
-
   const acceptInviteMutation = trpc.invitations.acceptInvite.useMutation({
     onSuccess: () => {
       toast.success("Invitation accepted, project added to Shared with me");
@@ -192,6 +141,7 @@ function DashboardContent() {
   });
 
   const ownedProjects = (projectsData || []).filter((p: any) => p.isOwner);
+  const selection = useProjectSelection(ownedProjects);
   const sharedProjects = (projectsData || []).filter((p: any) => !p.isOwner);
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -202,12 +152,6 @@ function DashboardContent() {
       description: "Custom LaTeX Workspace",
       template: "None",
     });
-  };
-
-  const handleDeleteSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!deleteConfirmProj) return;
-    deleteMutation.mutate({ projectId: deleteConfirmProj.id });
   };
 
   const leaveMutation = trpc.projects.leaveProject.useMutation({
@@ -372,7 +316,7 @@ function DashboardContent() {
               placeholder="Search projects"
               aria-label="Search projects"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => { selection.clear(); setSearchQuery(e.target.value); }}
               className="h-9 rounded-lg border-ob-line bg-ob-raised pr-3 pl-9 text-sm text-ob-text shadow-none placeholder:text-ob-muted md:text-sm dark:bg-ob-raised"
             />
           </div>
@@ -399,11 +343,11 @@ function DashboardContent() {
         ) : ownedProjects.length > 0 ? (
           <div className={PROJECT_GRID}>
             {ownedProjects.map((project: any) => (
-              <ProjectCard key={project.id} project={project}>
+              <ProjectCard key={project.id} project={project} selection={selection}>
                 <IconAction label={`Export ${project.name} (.zip)`} onClick={() => downloadProjectZip(project.id, project.name)}>
                   <Download className="size-4" />
                 </IconAction>
-                <IconAction label={`Delete ${project.name}`} danger onClick={() => setDeleteConfirmProj(project)}>
+                <IconAction label={`Delete ${project.name}`} danger onClick={() => selection.confirm(project)}>
                   <Trash2 className="size-4" />
                 </IconAction>
               </ProjectCard>
@@ -435,25 +379,7 @@ function DashboardContent() {
         </section>
       )}
 
-      {/* Delete confirmation */}
-      {deleteConfirmProj && (
-        <div className={DIALOG_OVERLAY}>
-          <div role="alertdialog" aria-modal="true" aria-labelledby="delete-project-title" className={`${DIALOG_PANEL} max-w-sm`}>
-            <h3 id="delete-project-title" className={DIALOG_TITLE}>Delete project</h3>
-            <p className={DIALOG_BODY}>
-              Delete <span className="font-medium text-ob-text">{deleteConfirmProj.name}</span>? This permanently removes its files, documents and co-author access.
-            </p>
-            <form onSubmit={handleDeleteSubmit} className={DIALOG_FOOTER}>
-              <Button type="button" variant="ob-quiet" size="sm" onClick={() => setDeleteConfirmProj(null)} className="cursor-pointer">
-                Cancel
-              </Button>
-              <Button type="submit" variant="ob-danger" size="sm" disabled={deleteMutation.isPending} className="cursor-pointer">
-                {deleteMutation.isPending ? "Deleting" : "Delete permanently"}
-              </Button>
-            </form>
-          </div>
-        </div>
-      )}
+      {selection.controls}
 
       {/* Leave confirmation */}
       {leaveConfirmProj && (
