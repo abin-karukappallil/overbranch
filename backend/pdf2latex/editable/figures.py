@@ -56,7 +56,7 @@ def ink_box(path: Path):
 
 
 def trim_images(extract, out_dir) -> Dict[str, Tuple]:
-    """{image file: (trimmed file, ink box in PDF points, trimmed pixel size)} for every picture
+    """{image file: (trimmed file, fractional crop rectangle, trimmed pixel size)} for every picture
     worth cropping."""
     out: Dict[str, Tuple] = {}
     out_dir = Path(out_dir)
@@ -77,9 +77,8 @@ def trim_images(extract, out_dir) -> Dict[str, Tuple]:
                 continue                      # no margin to take off
             if (x1 - x0) < 4 or (y1 - y0) < 4:
                 continue
-            bx0, by0, bx1, by1 = img.bbox
-            sx, sy = (bx1 - bx0) / w, (by1 - by0) / h
-            box = (bx0 + x0 * sx, by0 + y0 * sy, bx0 + x1 * sx, by0 + y1 * sy)
+            # The file may be reused at different positions and sizes on the same page.
+            box = (x0 / w, y0 / h, x1 / w, y1 / h)
             stem = img.file.rsplit(".", 1)[0]
             rel = f"{stem}_trim.png"
             try:
@@ -89,5 +88,5 @@ def trim_images(extract, out_dir) -> Dict[str, Tuple]:
             except Exception as e:  # noqa: BLE001
                 logger.debug(f"trim failed {img.file}: {e}")
                 continue
-            out[img.file] = (rel, tuple(round(v, 2) for v in box), (x1 - x0, y1 - y0))
+            out[img.file] = (rel, box, (x1 - x0, y1 - y0))
     return out
