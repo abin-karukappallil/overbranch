@@ -62,7 +62,7 @@ export function DownloadPackageButton({ jobId, filename }: { jobId: string; file
           setBusy(false);
         }
       }}
-      className="h-8 px-3 text-xs border-[#23252A] bg-[#191A1B] text-[#F7F8F8] hover:bg-[#23252A] flex items-center gap-1.5"
+      className="h-8 px-3 text-xs border-ob-line bg-ob-raised text-ob-text hover:bg-ob-line flex items-center gap-1.5"
     >
       {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
       <span>{busy ? "Preparing…" : "Download .zip"}</span>
