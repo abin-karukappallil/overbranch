@@ -13,6 +13,7 @@ ENV/
 !tests/
 tests/*
 !tests/test_browser_codex.py
+!tests/test_agent_deck_creation.py
 
 # Local configuration & scratch
 .env
