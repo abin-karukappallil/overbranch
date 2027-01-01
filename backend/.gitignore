@@ -18,3 +18,4 @@ tests/*
 # Local configuration & scratch
 .env
 *.log
+!tests/test_convert_gateway.py
