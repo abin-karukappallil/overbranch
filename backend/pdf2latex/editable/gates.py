@@ -133,6 +133,7 @@ def run_gates(extract: DocExtract, doc: EditDoc, tex: str, pdf: bytes, settings,
     result["gates"]["coverage"] = cov["coverage"]
     result["gates"]["extra_ratio"] = cov["extra_ratio"]
     result["gates"]["order"] = cov["order"]
+    result["word_counts"] = cov.get("word_counts", {})
     result["page_coverage"] = cov.get("page_coverage", {})
     result["missing"] = cov.get("missing", [])
     result["extra"] = cov.get("extra", [])
