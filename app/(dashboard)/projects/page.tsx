@@ -17,7 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/empty-state";
-import { PaperSheet } from "@/components/dashboard/PaperSheet";
+import { ProjectCard, useProjectSelection } from "@/components/dashboard/ProjectCard";
 import { useProjectList } from "@/components/dashboard/use-project-list";
 import { ProjectCardSkeleton } from "@/components/ui/skeleton-loader";
 import { toast } from "sonner";
@@ -68,45 +68,6 @@ function IconAction({
   );
 }
 
-function ProjectCard({ project, children }: { project: any; children: React.ReactNode }) {
-  const hasTemplate = project.template && project.template !== "None";
-  return (
-    <article className="group relative flex flex-row overflow-hidden rounded-xl border border-ob-line bg-ob-card transition-colors hover:border-ob-text/15 sm:flex-col">
-      {/* A full document navigation applies the editor's isolation headers on entry. */}
-      <a
-        href={`/editor/${encodeURIComponent(project.id)}`}
-        aria-label={`Open ${project.name}`}
-        title={project.name}
-        className="absolute inset-0 z-[1] rounded-xl focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-      />
-      <div className="flex w-28 shrink-0 items-center justify-center border-r border-ob-line bg-ob-deep py-3 sm:h-48 sm:w-auto sm:border-r-0 sm:border-b sm:py-0">
-        <PaperSheet
-          projectId={project.id}
-          template={project.template}
-          seed={project.id}
-          size="responsive"
-          className="sm:group-hover:-translate-y-0.5"
-        />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col p-4">
-        <h3 className="line-clamp-2 text-[15px] leading-[22px] font-medium text-ob-text">
-          {project.name}
-        </h3>
-        {project.description && (
-          <p className="mt-1 line-clamp-2 text-[13px] leading-5 text-ob-text-2">{project.description}</p>
-        )}
-        <div className="mt-auto flex items-center justify-between gap-2 pt-2">
-          <span className="min-w-0 truncate font-mono text-xs text-ob-muted">
-            {hasTemplate ? `${project.template} · ` : ""}
-            {project.role}
-          </span>
-          <div className="relative z-10 -mr-2 flex shrink-0 items-center">{children}</div>
-        </div>
-      </div>
-    </article>
-  );
-}
-
 export default function ProjectsPage() {
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -118,7 +79,6 @@ export default function ProjectsPage() {
   const [inviteModalProj, setInviteModalProj] = useState<any | null>(null);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"Editor" | "Viewer" | "Transfer">("Editor");
-  const [deleteConfirmProj, setDeleteConfirmProj] = useState<any | null>(null);
   const [leaveConfirmProj, setLeaveConfirmProj] = useState<any | null>(null);
 
   useEffect(() => {
@@ -147,17 +107,6 @@ export default function ProjectsPage() {
     },
     onError: (err) => {
       toast.error(err.message || "Failed to create project");
-    },
-  });
-
-  const deleteMutation = trpc.projects.deleteProject.useMutation({
-    onSuccess: () => {
-      toast.success("Project deleted");
-      setDeleteConfirmProj(null);
-      void utils.projects.listProjects.invalidate();
-    },
-    onError: (err) => {
-      toast.error(err.message || "Failed to delete project");
     },
   });
 
@@ -202,6 +151,7 @@ export default function ProjectsPage() {
 
   const filtered = dbProjects || [];
   const projectCount = filtered.length;
+  const selection = useProjectSelection(filtered);
 
   const toggleFavorite = (id: string) => {
     const target = filtered.find((p: any) => p.id === id);
@@ -218,12 +168,6 @@ export default function ProjectsPage() {
       description: "Custom LaTeX Workspace",
       template: "None",
     });
-  };
-
-  const handleDeleteProject = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!deleteConfirmProj) return;
-    deleteMutation.mutate({ projectId: deleteConfirmProj.id });
   };
 
   const handleLeaveProject = (e: React.FormEvent) => {
@@ -313,14 +257,14 @@ export default function ProjectsPage() {
             placeholder="Search projects"
             aria-label="Search projects"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { selection.clear(); setSearch(e.target.value); }}
             className="h-9 rounded-lg border-ob-line bg-ob-raised pr-3 pl-9 text-sm text-ob-text shadow-none placeholder:text-ob-muted md:text-sm dark:bg-ob-raised"
           />
         </div>
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setShowFavoritesOnly(!showFavoritesOnly)}
+            onClick={() => { selection.clear(); setShowFavoritesOnly(!showFavoritesOnly); }}
             className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors ${
               showFavoritesOnly
                 ? "border-amber-500/30 bg-amber-500/10 text-amber-500"
@@ -333,7 +277,7 @@ export default function ProjectsPage() {
 
           <select
             value={templateFilter}
-            onChange={(e) => setTemplateFilter(e.target.value)}
+            onChange={(e) => { selection.clear(); setTemplateFilter(e.target.value); }}
             className="h-9 cursor-pointer rounded-lg border border-ob-line bg-ob-raised px-3 text-xs text-ob-text transition-colors hover:border-ob-text/15"
           >
             <option value="all">All templates</option>
@@ -377,7 +321,7 @@ export default function ProjectsPage() {
       ) : (
         <div className={PROJECT_GRID}>
           {filtered.map((proj: any) => (
-            <ProjectCard key={proj.id} project={proj}>
+            <ProjectCard key={proj.id} project={proj} selection={selection}>
               <IconAction
                 label={proj.isFavorite ? "Remove favorite" : "Add favorite"}
                 active={proj.isFavorite}
@@ -419,7 +363,7 @@ export default function ProjectsPage() {
                   <IconAction
                     label="Delete project"
                     danger
-                    onClick={() => setDeleteConfirmProj(proj)}
+                    onClick={() => selection.confirm(proj)}
                   >
                     <Trash2 className="size-4" />
                   </IconAction>
@@ -438,37 +382,7 @@ export default function ProjectsPage() {
         </div>
       )}
 
-      {/* Delete Confirmation Modal */}
-      {deleteConfirmProj && (
-        <div className={DIALOG_OVERLAY} onClick={() => setDeleteConfirmProj(null)}>
-          <div className={DIALOG_PANEL} onClick={(e) => e.stopPropagation()}>
-            <div className="flex flex-col gap-1">
-              <h3 className={DIALOG_TITLE}>Delete project</h3>
-              <p className={DIALOG_BODY}>
-                Permanently delete <strong className="text-ob-text">{deleteConfirmProj.name}</strong>? All files and document history will be removed. This cannot be undone.
-              </p>
-            </div>
-            <form onSubmit={handleDeleteProject} className={DIALOG_FOOTER}>
-              <Button
-                type="button"
-                variant="ob-quiet"
-                size="sm"
-                onClick={() => setDeleteConfirmProj(null)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant="ob-danger"
-                size="sm"
-                disabled={deleteMutation.isPending}
-              >
-                {deleteMutation.isPending ? "Deleting\u2026" : "Delete project"}
-              </Button>
-            </form>
-          </div>
-        </div>
-      )}
+      {selection.controls}
 
       {/* Leave Confirmation Modal */}
       {leaveConfirmProj && (
