@@ -35,8 +35,8 @@ export function RebuildReportView({ job, onFocusPage }: { job: ConversionJob; on
       </div>
 
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[11px]">
-        <dt className="text-[#8A8F98]">Engine</dt>
-        <dd className="text-[#F7F8F8] min-w-0 break-words">
+        <dt className="text-ob-text-2">Engine</dt>
+        <dd className="text-ob-text min-w-0 break-words">
           {engineLabel}
           {report.model ? ` · ${report.model}` : ""}
           {rb.rounds_used != null ? ` · ${rb.rounds_used} correction round${rb.rounds_used === 1 ? "" : "s"}` : ""}
@@ -44,40 +44,40 @@ export function RebuildReportView({ job, onFocusPage }: { job: ConversionJob; on
         </dd>
         {rb.fallback_reason && (
           <>
-            <dt className="text-[#8A8F98]">Fallback</dt>
-            <dd className="text-amber-300 min-w-0 break-words">{rb.fallback_reason}</dd>
+            <dt className="text-ob-text-2">Fallback</dt>
+            <dd className="text-ob-warn min-w-0 break-words">{rb.fallback_reason}</dd>
           </>
         )}
         {rb.doc_type && (
           <>
-            <dt className="text-[#8A8F98]">Document type</dt>
-            <dd className="text-[#F7F8F8] min-w-0 break-words">{rb.doc_type}</dd>
+            <dt className="text-ob-text-2">Document type</dt>
+            <dd className="text-ob-text min-w-0 break-words">{rb.doc_type}</dd>
           </>
         )}
-        <dt className="text-[#8A8F98]">Visual review</dt>
+        <dt className="text-ob-text-2">Visual review</dt>
         <dd className="min-w-0 break-words" title={rb.vision_detail || undefined}>
           {rb.vision ? (
-            <span className="inline-flex items-center gap-1 text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-ob-positive">
               <Eye className="w-3 h-3" /> On
-              {rb.vision_detail ? <span className="text-[#8A8F98]"> · {rb.vision_detail}</span> : null}
+              {rb.vision_detail ? <span className="text-ob-text-2"> · {rb.vision_detail}</span> : null}
             </span>
           ) : (
-            <span className="inline-flex items-start gap-1 text-amber-300">
+            <span className="inline-flex items-start gap-1 text-ob-warn">
               <EyeOff className="w-3 h-3 mt-0.5 shrink-0" />
               <span>Off. {VISION_OFF_TEXT}</span>
             </span>
           )}
         </dd>
-        <dt className="text-[#8A8F98]">OCR</dt>
-        <dd className="text-[#F7F8F8] min-w-0 break-words">
+        <dt className="text-ob-text-2">OCR</dt>
+        <dd className="text-ob-text min-w-0 break-words">
           {ocr?.applied
             ? `Applied${ocr.engine ? ` (${ocr.engine})` : ""}${ocr.pages?.length ? ` on page${ocr.pages.length === 1 ? "" : "s"} ${ocr.pages.join(", ")}` : ""}`
             : "Not needed (the PDF has a text layer)"}
         </dd>
         {imagePages > 0 && (
           <>
-            <dt className="text-[#8A8F98]">Page images</dt>
-            <dd className="text-amber-300 min-w-0 break-words">
+            <dt className="text-ob-text-2">Page images</dt>
+            <dd className="text-ob-warn min-w-0 break-words">
               {imagePages} page{imagePages === 1 ? " was" : "s were"} kept as an image of the original (not editable text)
             </dd>
           </>
@@ -86,7 +86,7 @@ export function RebuildReportView({ job, onFocusPage }: { job: ConversionJob; on
 
       {lowConf.length > 0 && (
         <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] space-y-2">
-          <div className="flex items-center gap-1.5 text-amber-300 font-semibold">
+          <div className="flex items-center gap-1.5 text-ob-warn font-semibold">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> Pages to check
           </div>
           <ul className="space-y-1">
@@ -95,18 +95,18 @@ export function RebuildReportView({ job, onFocusPage }: { job: ConversionJob; on
                 <button
                   type="button"
                   onClick={() => onFocusPage(lc.page)}
-                  className="shrink-0 px-1.5 py-px rounded border border-amber-500/40 text-amber-200 hover:bg-amber-500/20 font-mono"
+                  className="shrink-0 px-1.5 py-px rounded border border-amber-500/40 text-ob-warn hover:bg-amber-500/20 font-mono"
                 >
                   p.{lc.page}
                 </button>
-                <span className="text-amber-200/90 break-words min-w-0">{(lc.reasons || []).join("; ") || "Low match score"}</span>
+                <span className="text-ob-warn/90 break-words min-w-0">{(lc.reasons || []).join("; ") || "Low match score"}</span>
               </li>
             ))}
           </ul>
         </div>
       )}
 
-      <p className="text-[11px] text-[#62666D] leading-relaxed flex items-start gap-1.5">
+      <p className="text-[11px] text-ob-muted leading-relaxed flex items-start gap-1.5">
         <Info className="w-3 h-3 mt-0.5 shrink-0" />
         <span>{report.disclaimer || "Closest match, not pixel-exact."}</span>
       </p>
