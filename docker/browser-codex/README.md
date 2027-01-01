@@ -60,12 +60,14 @@ Overbranch user. It requests a real challenge through the relay, suppresses
 the code and terminates before approval. The separate device.mjs probe tests
 Unkernel's Node network backend. Neither probe submits a model request.
 
+Requests default to low reasoning effort. Models with an explicit effort suffix use that effort.
+
 ## Interrupted replies
 
-After text starts, two minutes without new text can trigger one replacement
+After text starts, 45 seconds without new text can trigger one replacement
 request for the same agent step. Active search and reasoning phases suspend
-that text timer. A dropped stream after partial output can also trigger the
-replacement. The proxy buffers the new response, which may use additional
+that text timer. A dropped or malformed stream, empty completion, or HTTP
+502–504 can also trigger the replacement, even before the first text arrives. The proxy buffers the new response, which may use additional
 ChatGPT allowance. Only a completed reply reaches the editor. Stop, explicit
 provider failures and requests near the ten-minute deadline skip recovery.
 
