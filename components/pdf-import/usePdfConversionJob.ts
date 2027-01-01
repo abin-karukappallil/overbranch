@@ -23,12 +23,14 @@ const TERMINAL = new Set(["done", "error", "needs_confirmation", "cancelled"]);
 
 export interface ConversionConfig {
   llm_available: boolean;
+  editable_available?: boolean;
+  editable_model?: string;
   model: string;
   max_file_mb: number;
   max_pages: number;
   threshold: number;
   /** AI-rebuild fields; absent on older backends. */
-  vision_available?: boolean;
+  vision_available?: boolean | null;
   ocr_available?: boolean;
   engine?: ConversionEngine;
 }
@@ -79,6 +81,8 @@ export interface PageStatus {
 }
 
 export interface PageReport {
+  source_words?: number | null;
+  output_words?: number | null;
   number: number;
   status: string;
   similarity: number | null;
