@@ -71,7 +71,7 @@ test("13,452 characters followed by keepalives cannot hang or release a partial 
   await stream.send(delta("a".repeat(13452)));
   t.mock.timers.tick(30000);
   await stream.send(': ping\n\n'+delta("")+'data: {"type":"response.in_progress"}\n\n');
-  t.mock.timers.tick(90000);
+  t.mock.timers.tick(15000);
   await assert.rejects(reply,{name:"TimeoutError"});
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(counts,[13452]);
@@ -83,9 +83,9 @@ test("new text extends the deadline and a completed reply supersedes partial del
   const stream = liveReply();
   const reply = readCompletion(stream.response,()=>{});
   await stream.send(delta("a"));
-  t.mock.timers.tick(75000);
+  t.mock.timers.tick(30000);
   await stream.send(delta("b"));
-  t.mock.timers.tick(75000);
+  t.mock.timers.tick(30000);
   await stream.send('data: {"type":"response.completed","response":{"status":"completed","output_text":"abc"}}\n\n');
   assert.equal(await reply,"abc");
 });
@@ -116,9 +116,9 @@ test("a stalled stream retries once buffered and sends only the replacement",asy
   };
   const reply = generate(request,call,new AbortController().signal,stage=>stages.push(stage));
   await stream.send(delta("incomplete"));
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(44999);
   assert.deepEqual(calls,[true]);
-  t.mock.timers.tick(60000);
+  t.mock.timers.tick(1);
   assert.equal((await reply).content,'{"done":true}');
   assert.deepEqual(calls,[true,false]);
   assert.ok(stages.includes("retrying"));
@@ -149,4 +149,25 @@ test("Stop and explicit failure never trigger a second generation",async()=>{
     assert.equal((await result).status,stop?499:502);
     assert.equal(calls,1);
   }
+});
+
+test("recovers once from early disconnects, truncated events and gateway errors",async()=>{
+  for (const first of [new Response(""),new Response('data: {"type":'),new Response(null,{status:502}),
+    new Response(delta("partial")+'data: {"type":')]) {
+    const calls=[];
+    const result=await generate(async(_,init)=>{
+      calls.push(JSON.parse(init.body).stream);
+      return calls.length===1 ? first : Response.json({status:"completed",output_text:"replacement"});
+    },call,new AbortController().signal,()=>{});
+    assert.deepEqual(calls,[true,false]);
+    assert.equal(result.content,"replacement");
+  }
+});
+
+test("repeated disconnects stop after one retry without releasing partial text",async()=>{
+  let calls=0;
+  const result=await generate(async()=>{calls++;return new Response(delta("partial"));},
+    call,new AbortController().signal,()=>{});
+  assert.equal(calls,2);
+  assert.deepEqual(result,{status:502});
 });
