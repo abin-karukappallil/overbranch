@@ -14,8 +14,7 @@ from typing import Any, Dict, Optional
 from ..config import _env_bool, _env_float, _env_int, get_settings
 
 
-# The AI rebuild ships switched off: editable imports stay on the deterministic engine until ops set
-# PDF2LATEX_EDITABLE_ENGINE=rebuild. An unknown value also means this, so a typo cannot turn it on.
+# Missing credentials or invalid engine overrides select local conversion.
 DEFAULT_ENGINE = "deterministic"
 
 
@@ -49,7 +48,9 @@ class RebuildSettings:
 
 
 def get_rebuild_settings() -> RebuildSettings:
-    engine = (os.getenv("PDF2LATEX_EDITABLE_ENGINE") or DEFAULT_ENGINE).strip().lower()
+    from ..llm import llm_available
+    default = "rebuild" if llm_available() else DEFAULT_ENGINE
+    engine = (os.getenv("PDF2LATEX_EDITABLE_ENGINE") or default).strip().lower()
     mode = (os.getenv("TEX_SANDBOX_MODE") or "local").strip().lower()
     return RebuildSettings(
         engine=engine if engine in ("rebuild", "deterministic") else DEFAULT_ENGINE,
