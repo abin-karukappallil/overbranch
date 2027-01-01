@@ -152,6 +152,8 @@ class PageReport:
     similarity: Optional[float] = None
     ssim: Optional[float] = None
     pixel_diff: Optional[float] = None
+    source_words: Optional[int] = None
+    output_words: Optional[int] = None
     text_coverage: Optional[float] = None
     extra_ratio: Optional[float] = None  # words in the output that are not in the PDF
     shift_pt: Optional[float] = None     # vertical offset of the render against the original
