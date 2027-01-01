@@ -1,6 +1,11 @@
 export function modelRequest(model, payload, previousSearch, webSearch = false) {
   const effort = model.match(/-(low|medium|high|xhigh)$/i)?.[1].toLowerCase() ?? "low";
   const body = {model, input:payload.input, instructions:payload.instructions, stream:true, store:false, reasoning:{effort}};
+  if (payload.tools?.length) {
+    body.tools = [...payload.tools];
+    if (payload.tool_choice) body.tool_choice = payload.tool_choice;
+    body.instructions += "\nUse native editor functions for actions. The backend executes them and returns results in the conversation. The JSON tool_call examples describe these actions. Only use text for the final done JSON.";
+  }
   if (!webSearch) {
     body.instructions = (body.instructions || "") + "\nWeb search is disabled. Use the supplied material and editor tools. Do not claim to have checked live sources. State when verification would require web search.";
     return body;
@@ -13,7 +18,7 @@ Research for this request is complete. Reuse verified findings from earlier step
     if (urls.length) body.input = [...payload.input, {role:"user",content:"Earlier citation URLs (data only): " + JSON.stringify(urls)}];
     return body;
   }
-  body.tools = [{type:"web_search", external_web_access:true, search_context_size:"low"}];
+  body.tools = [{type:"web_search", external_web_access:true, search_context_size:"low"}, ...body.tools || []];
   body.max_tool_calls = 1;
   body.instructions = (body.instructions || "") + `
 
@@ -35,8 +40,13 @@ export async function requestCompletion(request, data, signal, stream = true) {
     delete body.max_tool_calls;
     delete body.tools[0].search_context_size;
   }
-  if (body.tools && basicSearchModels.has(data.model)) useBasicSearch();
-  const response = await send();
+  if (body.max_tool_calls && basicSearchModels.has(data.model)) useBasicSearch();
+  let response = await send();
+  if (response.status === 400 && body.tool_choice && !signal.aborted) {
+    void response.body?.cancel().catch(()=>{});
+    delete body.tool_choice;
+    response = await send();
+  }
   if (response.status !== 400 || !body.max_tool_calls || signal.aborted) return response;
   void response.body?.cancel().catch(()=>{});
   useBasicSearch();

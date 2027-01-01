@@ -171,3 +171,15 @@ test("repeated disconnects stop after one retry without releasing partial text",
   assert.equal(calls,2);
   assert.deepEqual(result,{status:502});
 });
+
+test("completed editor calls take precedence over commentary and run once", async () => {
+  const args = {old_str:"",new_str:"\\documentclass{beamer}\n\\title{Cyber Threats}"};
+  const item = {type:"function_call",name:"replace_text",arguments:JSON.stringify(args)};
+  const stream = delta("Creating slides") + [
+    {type:"response.output_item.done",item},
+    {type:"response.completed",response:{output:[item]}},
+  ].map(event => "data: "+JSON.stringify(event)+"\n\n").join("");
+  assert.deepEqual(JSON.parse(await readCompletion(new Response(stream),()=>{})),
+    {tool_calls:[{name:"replace_text",arguments:args}]});
+  await assert.rejects(readCompletion(Response.json({output:[{...item,arguments:"{"}]}),()=>{}));
+});

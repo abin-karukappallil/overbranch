@@ -37,7 +37,7 @@ from context_strategy import (
 from latex_error_fixer import parse_compilation_errors, auto_heal_latex_code, format_compilation_fix_prompt
 
 from .shadow_workspace import ShadowWorkspace
-from .tools import TOOL_DEFINITIONS, EDIT_TOOLS, canonical_tool_name, execute_tool, get_tools_prompt_block
+from .tools import TOOL_DEFINITIONS, EDIT_TOOLS, canonical_tool_name, execute_tool, get_tools_prompt_block, prompt_tool_definitions
 from .context_builder import SMALL_DOC_LINES, ContextLedger, build_targeted_context
 from .diff_generator import compute_final_diff, compute_edit_items
 from .image_refs import available_images, new_unresolved_refs, reconcile_image_refs
@@ -2278,6 +2278,10 @@ def stream_agent(
         {"role": "user", "content": user_content},
     ]
 
+    browser_agent = getattr(cancel_token, "browser_inference", None) is not None
+    if browser_agent:
+        messages[0]["editor_tools"] = prompt_tool_definitions(mode, worklist=is_broad_request)
+
     # 4. Agent loop
     steps_taken = 0
     # Extensible budget state (see ABSOLUTE_MAX_STEPS).
@@ -2891,6 +2895,8 @@ def stream_agent(
         if cancel_token and cancel_token.is_cancelled():
             raise LLMOperationCancelled("Agent loop cancelled by user.")
 
+        if browser_agent:
+            messages[0]["require_action"] = mode == "edit" and is_creation_request and not workspace.has_changed()
         steps_taken += 1
         ledger.step = steps_taken
         yield {

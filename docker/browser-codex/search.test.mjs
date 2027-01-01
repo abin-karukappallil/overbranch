@@ -140,3 +140,13 @@ test("the outgoing request honors effort on streaming and buffered attempts",asy
     }
   }
 });
+
+test("editor functions survive optional research and subsequent turns",()=>{
+  const tool = {type:"function",name:"replace_text"};
+  const payload = {instructions:"Edit",input:[],tools:[tool],tool_choice:"required"};
+  for (const body of [modelRequest("test",payload),modelRequest("test",payload,null,true),
+      modelRequest("test",payload,{searched:true,sources:[]},true)]) {
+    assert.ok(body.tools.includes(tool));
+    assert.equal(body.tool_choice,"required");
+  }
+});

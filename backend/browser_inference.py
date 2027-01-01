@@ -9,6 +9,28 @@ from providers.responses import response_input
 _pending = {}
 
 
+def browser_payload(messages):
+    payload = response_input(messages)
+    system = messages[0] if messages and messages[0]["role"] == "system" else {}
+    if not system.get("editor_tools"):
+        return payload
+    payload["tools"] = []
+    for tool in system["editor_tools"]:
+        properties = {
+            name: {**spec, "items": {"type": "object"}} if spec["type"] == "array" else spec
+            for name, spec in tool["parameters"].items()
+        }
+        payload["tools"].append({
+            "type": "function", "name": tool["name"], "description": tool["description"],
+            "strict": False,
+            "parameters": {"type": "object", "properties": properties,
+                           "required": tool.get("required", []), "additionalProperties": False},
+        })
+    if system.get("require_action"):
+        payload["tool_choice"] = "required"
+    return payload
+
+
 class BrowserInference:
     def __init__(self, user, project, request_id, token, queue):
         self.owner = (user, project, request_id)
@@ -21,7 +43,7 @@ class BrowserInference:
         reply = self.loop.create_future()
         _pending[call_id] = (self.owner, reply)
         try:
-            await self.queue.put({"type": "codex_request", "id": call_id, "payload": response_input(messages)})
+            await self.queue.put({"type": "codex_request", "id": call_id, "payload": browser_payload(messages)})
             # Allow the editor its 10-minute generation limit plus reply delivery.
             return await asyncio.wait_for(reply, 630)
         finally:
