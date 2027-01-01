@@ -56,6 +56,7 @@ class MergedBuild:
     output_pages: int = 0
     page_map: Dict[str, List[int]] = field(default_factory=dict)  # "3" -> [3] (source page -> output pages)
     coverage: Dict[int, float] = field(default_factory=dict)      # measured on the merged PDF
+    word_counts: Dict[int, tuple[int, int]] = field(default_factory=dict)
     replaced: List[int] = field(default_factory=list)             # pages swapped for their image here
     errors: List[str] = field(default_factory=list)
     log: str = ""
@@ -110,13 +111,15 @@ def _pages_of_errors(tex: str, errors: Iterable[str]) -> Set[int]:
     return pages
 
 
-def _measure_output(ctx: RebuildCtx, pdf: Path, page_map: Dict[str, List[int]]) -> Dict[int, float]:
-    by_page = extract_words_from_pdf(pdf.read_bytes())     # 0-based page index -> words
+def _measure_output(ctx: RebuildCtx, pdf: Path, page_map: Dict[str, List[int]], counts) -> Dict[int, float]:
+    by_page = extract_words_from_pdf(pdf.read_bytes())  # Both mappings use one-based page numbers.
     coverage: Dict[int, float] = {}
     for key, outs in page_map.items():
         n = int(key)
-        words = [w for o in outs for w in by_page.get(o - 1, [])]
-        coverage[n] = compare_words(refine.source_tokens(ctx, n), words).coverage
+        words = [w for o in outs for w in by_page.get(o, [])]
+        source = refine.source_tokens(ctx, n)
+        counts[n] = (len(source), len(words))
+        coverage[n] = compare_words(source, words).coverage
     return coverage
 
 
@@ -181,7 +184,7 @@ async def compile_merged(ctx: RebuildCtx, *, on_replace: Optional[Callable[[int]
     build.pdf_path = res.pdf_path
     build.output_pages = await asyncio.to_thread(_page_count, res.pdf_path)
     build.page_map = read_page_map(wd / "main.aux", pages, build.output_pages)
-    build.coverage = await asyncio.to_thread(_measure_output, ctx, res.pdf_path, build.page_map)
+    build.coverage = await asyncio.to_thread(_measure_output, ctx, res.pdf_path, build.page_map, build.word_counts)
     return build
 
 
