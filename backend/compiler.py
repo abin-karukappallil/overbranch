@@ -246,7 +246,10 @@ def _looks_blank(pdf_path: Path, source_text: str) -> bool:
     are deliberately wide (a real text page yields thousands of chars, a blank one a handful) and
     the check fails open, so image-only or genuinely sparse documents are never flagged.
     """
-    src_alpha = sum(c.isalpha() for c in _strip_tex_comments(source_text or ""))
+    # Generated preambles can dwarf a short but entirely visible document.
+    source = _strip_tex_comments(source_text or "")
+    body = re.split(r"\\begin\s*\{document\}", source, maxsplit=1)[-1]
+    src_alpha = sum(c.isalpha() for c in body)
     if src_alpha <= 800:
         return False
     got = _pdf_extractable_chars(pdf_path)
