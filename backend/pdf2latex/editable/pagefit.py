@@ -81,6 +81,37 @@ async def finish(ctx, extract, doc: EditDoc, tex: str, lm: LineMap,
         if pdf2 is not None:
             tex, lm, pdf = tex2, lm2, pdf2
     tex, lm, pdf, fitted = await fit(ctx, doc, tex, lm, pdf, cc, timeout)
+    if not doc.deck and not doc.profile.two_column:
+        from .measured import collapsed_pages, index_page, measured_body
+        from .gates import _page_count
+        spills = set(fitted["spilled"])
+        collapsed = await asyncio.to_thread(collapsed_pages, extract, doc, pdf)
+        trims = extract.metadata.get("_editable_trims", {})
+        by_page = _page_blocks(doc)
+        for page in extract.pages:
+            n = page.number
+            if n in doc.scanned or n in doc.backgrounds:
+                continue
+            blocks = by_page.get(n)
+            if not blocks:
+                continue
+            kinds = [b.kind for b in blocks]
+            signatures = kinds.count("table") >= 2 and "figure" in kinds
+            inset = kinds[0] == "heading" and blocks[0].bbox[1] - doc.profile.margins["top"] > 60
+            if n in spills or n in collapsed or index_page(page) or signatures or inset:
+                body = measured_body(page, doc, trims)
+                if body:
+                    doc.measured_pages[n] = body
+        if doc.measured_pages:
+            alt, mapping = emit_document(doc)
+            candidate, log = await cc(ctx, alt, timeout)
+            if candidate and _page_count(candidate) == doc.page_count:
+                tex, lm, pdf = alt, mapping, candidate
+                fitted["measured"] = sorted(doc.measured_pages)
+                fitted["spilled"], fitted["overflow"] = [], 0
+            else:
+                logger.warning("Measured page fit failed: %s", log[-500:])
+                doc.measured_pages.clear()
     info["fit"] = fitted
     info["compiles"] = cc.n
     return tex, lm, pdf, info
@@ -331,7 +362,7 @@ async def fit(ctx, doc: EditDoc, tex: str, lm: LineMap, pdf: bytes, cc, timeout:
         if doc.deck:
             # a slide never spills: it is scaled down to fit; its overflow is what the scale took
             return MEAS.deck_overflow(doc, p), None
-        m = MEAS.page_overflow(doc, p)
+        m = MEAS.page_overflow(doc, p, include_start=False)
         fp = MEAS.figure_position(doc, p, out_dir) if out_dir is not None else None
         return m, fp
 
