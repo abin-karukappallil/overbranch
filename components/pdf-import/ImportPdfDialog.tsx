@@ -70,7 +70,7 @@ export function ImportPdfDialog(props: ImportPdfDialogProps) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         showCloseButton={false}
-        className="max-w-3xl w-[calc(100vw-2rem)] sm:max-w-3xl p-0 gap-0 rounded-xl border border-[#23252A] bg-[#0F1011] text-[#F7F8F8] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        className="max-w-3xl w-[calc(100vw-2rem)] sm:max-w-3xl p-0 gap-0 rounded-xl border border-ob-line bg-ob-card text-ob-text shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
       >
         <ImportPdfPanel {...props} conversion={conversion} />
       </DialogContent>
@@ -89,7 +89,7 @@ function ImportPdfPanel({
   const maxPages = config?.max_pages ?? 50;
   // The AI-rebuild wording is only true on a backend that reports that engine; any other backend
   // runs the deterministic engine, so the copy has to describe that one.
-  const rebuildLive = config?.engine === "rebuild";
+  const rebuildLive = config?.engine === "rebuild" && config.editable_available !== false;
   const copilotModel = config?.model ? ` (${config.model})` : "";
   const { job, error, starting, start, cancel, commit, reset } = conversion;
 
@@ -127,11 +127,11 @@ function ImportPdfPanel({
   const shownError = localError || error;
 
   return (
-    <div className={`flex flex-col min-h-0 ${inline ? "rounded-xl border border-[#23252A] bg-[#0F1011] text-[#F7F8F8]" : ""}`}>
+    <div className={`flex flex-col min-h-0 ${inline ? "rounded-xl border border-ob-line bg-ob-card text-ob-text" : ""}`}>
       {/* Header */}
-      <div className="p-5 border-b border-[#23252A] flex items-center justify-between gap-3">
+      <div className="p-5 border-b border-ob-line flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="p-2 rounded-lg bg-[#5E6AD2]/12 border border-[#5E6AD2]/25 text-[#5E6AD2] shrink-0">
+          <div className="p-2 rounded-lg bg-ob-accent/12 border border-ob-accent/25 text-ob-accent shrink-0">
             <FileText className="w-4 h-4" />
           </div>
           <div className="min-w-0">
@@ -146,7 +146,7 @@ function ImportPdfPanel({
         {!inline && (
           <button
             onClick={close}
-            className="p-1.5 text-[#8A8F98] hover:text-[#F7F8F8] rounded-md hover:bg-[#191A1B] transition-colors cursor-pointer"
+            className="p-1.5 text-ob-text-2 hover:text-ob-text rounded-md hover:bg-ob-raised transition-colors cursor-pointer"
             aria-label={busy ? "Hide (conversion keeps running)" : "Close"}
             title={busy ? "Hide — the conversion keeps running" : "Close"}
           >
@@ -166,6 +166,15 @@ function ImportPdfPanel({
           >
             {/* Dropzone */}
             <div
+              role="button"
+              tabIndex={0}
+              aria-label="Choose a PDF"
+              onKeyDown={e => {
+                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  fileInput.current?.click();
+                }
+              }}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDragging(true);
@@ -179,10 +188,10 @@ function ImportPdfPanel({
               onClick={() => fileInput.current?.click()}
               className={`border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-all ${
                 dragging
-                  ? "border-[#5E6AD2] bg-[#5E6AD2]/10"
+                  ? "border-ob-accent bg-ob-accent/10"
                   : file
-                  ? "border-[#5E6AD2]/50 bg-[#191A1B]"
-                  : "border-[#23252A] hover:border-[#3B3D45] bg-[#191A1B]/40"
+                  ? "border-ob-accent/50 bg-ob-raised"
+                  : "border-ob-line hover:border-ob-accent focus-visible:border-ob-accent bg-ob-raised/40"
               }`}
             >
               <input
@@ -194,12 +203,12 @@ function ImportPdfPanel({
               />
               {file ? (
                 <div className="flex items-center justify-center gap-3">
-                  <div className="p-2.5 rounded-lg bg-[#5E6AD2]/15 border border-[#5E6AD2]/30 text-[#5E6AD2]">
+                  <div className="p-2.5 rounded-lg bg-ob-accent/15 border border-ob-accent/30 text-ob-accent">
                     <FileCheck2 className="w-5 h-5" />
                   </div>
                   <div className="text-left min-w-0">
                     <div className="text-xs font-semibold truncate">{file.name}</div>
-                    <div className="text-[11px] text-[#8A8F98]">{(file.size / 1048576).toFixed(2)} MB</div>
+                    <div className="text-[11px] text-ob-text-2">{(file.size / 1048576).toFixed(2)} MB</div>
                   </div>
                   <button
                     type="button"
@@ -207,7 +216,7 @@ function ImportPdfPanel({
                       e.stopPropagation();
                       setFile(null);
                     }}
-                    className="ml-auto p-1.5 text-[#8A8F98] hover:text-rose-400 rounded-md"
+                    className="ml-auto p-1.5 text-ob-text-2 hover:text-ob-negative rounded-md"
                     aria-label="Remove file"
                   >
                     <X className="w-4 h-4" />
@@ -215,14 +224,14 @@ function ImportPdfPanel({
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <div className="mx-auto w-9 h-9 rounded-lg bg-[#191A1B] border border-[#23252A] flex items-center justify-center">
-                    <UploadCloud className="w-4 h-4 text-[#5E6AD2]" />
+                  <div className="mx-auto w-9 h-9 rounded-lg bg-ob-raised border border-ob-line flex items-center justify-center">
+                    <UploadCloud className="w-4 h-4 text-ob-accent" />
                   </div>
                   <div className="text-xs">
-                    <span className="text-[#5E6AD2] font-semibold">Click to choose a PDF</span>
-                    <span className="text-[#8A8F98]"> or drag it here</span>
+                    <span className="text-ob-accent font-semibold">Click to choose a PDF</span>
+                    <span className="text-ob-text-2"> or drag it here</span>
                   </div>
-                  <p className="text-[11px] text-[#62666D]">
+                  <p className="text-[11px] text-ob-muted">
                     Up to {maxMb} MB and {maxPages} pages
                   </p>
                 </div>
@@ -231,71 +240,58 @@ function ImportPdfPanel({
 
             {/* Conversion mode */}
             <div className="space-y-1.5">
-              <span className="text-xs text-[#8A8F98] font-medium uppercase tracking-wider">Output</span>
-              <div className="grid grid-cols-2 gap-2">
+              <span className="text-xs text-ob-text-2 font-medium uppercase tracking-wider">Output</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {([
                   {
                     id: "editable",
                     title: "Editable",
                     desc: rebuildLive
-                      ? `AI rebuild — editable LaTeX that follows the original layout as closely as possible. ${CLOSEST_MATCH}`
-                      : `Normal LaTeX you can edit — sections, lists, tables. Same fonts, colours and sizes. ${CLOSEST_MATCH}`,
+                      ? `Rebuild text, equations and tables with AI. Review the compiled result page by page.`
+                      : `Edit sections, lists and tables in LaTeX. Some spacing and fonts may change.`,
                   },
                   { id: "exact", title: "Exact layout", desc: "Every text run placed at its PDF coordinates. Close visually, but hard to edit." },
                 ] as { id: ConversionMode; title: string; desc: string }[]).map((opt) => (
                   <button
                     key={opt.id}
+                    aria-pressed={mode === opt.id}
                     type="button"
                     onClick={() => setMode(opt.id)}
                     className={`text-left p-3 rounded-lg border transition-all ${
                       mode === opt.id
-                        ? "border-[#5E6AD2] bg-[#5E6AD2]/10"
-                        : "border-[#23252A] bg-[#191A1B]/40 hover:border-[#3B3D45]"
+                        ? "border-ob-accent bg-ob-accent/10"
+                        : "border-ob-line bg-ob-raised/40 hover:border-ob-line"
                     }`}
                   >
                     <div className="text-xs font-semibold flex items-center gap-1.5">
                       {opt.title}
                       {opt.id === "editable" && (
-                        <span className="text-[9px] uppercase tracking-wide text-[#5E6AD2] bg-[#5E6AD2]/15 px-1 py-0.5 rounded">
+                        <span className="text-[9px] uppercase tracking-wide text-ob-accent bg-ob-accent/15 px-1 py-0.5 rounded">
                           Recommended
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-[#8A8F98] mt-1 leading-snug">{opt.desc}</div>
+                    <div className="text-[11px] text-ob-text-2 mt-1 leading-snug">{opt.desc}</div>
                   </button>
                 ))}
               </div>
               {rebuildLive && (
-                <p className="text-[10px] text-[#62666D]">Both modes are measured against the original page by page. {CLOSEST_MATCH}</p>
+                <p className="text-[10px] text-ob-muted">Both modes are measured against the original page by page. {CLOSEST_MATCH}</p>
               )}
             </div>
 
-            {config && !config.llm_available && (
-              <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-300 flex items-start gap-2">
-                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>
-                  {mode !== "editable"
-                    ? "The AI copilot's LLM is not configured on this server, so pages are reproduced with the positioned-layout fallback (accurate placement, less editable LaTeX)."
-                    : rebuildLive
-                    ? "The LLM is not configured on this server, so the AI rebuild cannot run. The editable LaTeX is built by the deterministic engine from the PDF's structure, fonts and colours, and will follow the layout less closely."
-                    : "The AI copilot's LLM is not configured on this server, so the optional polish step is skipped. The editable LaTeX is still built from the PDF's structure, fonts and colours."}
-                </span>
-              </div>
-            )}
-
-            {config && config.llm_available && mode === "editable" && config.vision_available === false && (
-              <div className="p-3 rounded-lg border border-[#23252A] bg-[#191A1B]/60 text-[11px] text-[#8A8F98] flex items-start gap-2">
-                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>
-                  Visual review is off on this server: the model cannot see page images, so layout is corrected from
-                  measurements only.
-                </span>
-              </div>
+            {mode === "editable" && (
+              <p className="text-xs leading-relaxed text-ob-text-2" aria-live="polite">
+                {!config ? "AI conversion may send extracted text and page images to the configured AI provider."
+                  : rebuildLive && config.editable_available
+                  ? `${config.editable_model || "The configured AI provider"} processes extracted text${config.vision_available === false ? "" : " and page images"}. If the configured providers are unavailable, conversion continues locally.`
+                  : "Local conversion uses the PDF’s embedded text and layout. Scans and complex equations may need corrections."}
+              </p>
             )}
 
             {!projectId && (
               <div className="space-y-1.5">
-                <label htmlFor="pdf-import-name" className="text-xs text-[#8A8F98] font-medium uppercase tracking-wider">
+                <label htmlFor="pdf-import-name" className="text-xs text-ob-text-2 font-medium uppercase tracking-wider">
                   Project name
                 </label>
                 <Input
@@ -303,30 +299,28 @@ function ImportPdfPanel({
                   placeholder="Defaults to the file name"
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
-                  className="h-9 text-xs border-[#23252A] bg-[#191A1B] text-[#F7F8F8] placeholder:text-[#62666D] rounded-md"
+                  className="h-9 text-xs border-ob-line bg-ob-raised text-ob-text placeholder:text-ob-muted rounded-md"
                 />
               </div>
             )}
 
-            <p className="text-[11px] text-[#62666D] leading-relaxed">
-              {mode !== "editable"
-                ? `Every page is reproduced as coordinate-placed LaTeX by the same model as the AI copilot${copilotModel}, compiled and compared with the original. Close visually but hard to edit. ${CLOSEST_MATCH}`
-                : rebuildLive
-                ? `The PDF is rebuilt as editable LaTeX — headings, paragraphs, lists, tables, math and images — by the same model as the AI copilot${copilotModel}. Every page is compiled and compared with the original, and the report shows a match score per page and which pages need a look. ${CLOSEST_MATCH}`
-                : `The PDF is rebuilt as an ordinary, editable LaTeX document — headings, paragraphs, lists, tables and images in reading order — keeping the fonts, colours, sizes and assets. It is compiled and checked for text coverage and style fidelity. ${CLOSEST_MATCH}`}
-            </p>
+            {mode === "exact" && (
+              <p className="text-xs text-ob-text-2">
+                {config?.llm_available ? "Processed by the AI copilot" + copilotModel : "Uses local placement"}. {CLOSEST_MATCH}
+              </p>
+            )}
 
             {shownError && (
               <div className="space-y-2">
                 <ErrorBox message={shownError} />
                 {shownError.toLowerCase().includes("already running") && (
-                  <div className="flex items-center justify-between p-2.5 rounded bg-[#191A1B] border border-[#23252A] text-xs">
-                    <span className="text-[#8A8F98]">A conversion is already recorded for your account.</span>
+                  <div className="flex items-center justify-between p-2.5 rounded bg-ob-raised border border-ob-line text-xs">
+                    <span className="text-ob-text-2">A conversion is already recorded for your account.</span>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="h-7 text-xs border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
+                      className="h-7 text-xs border-rose-500/30 text-ob-negative hover:bg-rose-500/10"
                       onClick={() => {
                         if (file) {
                           start(file, { projectId, projectName: projectName || undefined, cancelPrevious: true, mode });
@@ -343,12 +337,12 @@ function ImportPdfPanel({
             <div className="flex items-center justify-end gap-2">
               {!inline && (
                 <Button type="button" variant="outline" onClick={close}
-                  className="h-8 px-3 text-xs border-[#23252A] bg-[#191A1B] text-[#8A8F98] hover:text-[#F7F8F8] hover:bg-[#23252A]">
+                  className="h-8 px-3 text-xs border-ob-line bg-ob-raised text-ob-text-2 hover:text-ob-text hover:bg-ob-line">
                   Cancel
                 </Button>
               )}
               <Button type="submit" disabled={!file || starting}
-                className="h-8 px-4 text-xs bg-[#5E6AD2] hover:bg-[#4F5BBE] text-white flex items-center gap-1.5">
+                className="h-8 px-4 text-xs bg-ob-accent hover:bg-ob-accent-hover text-ob-on-accent flex items-center gap-1.5">
                 {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                 <span>{starting ? "Uploading…" : "Convert"}</span>
                 {!starting && <ArrowRight className="w-3.5 h-3.5" />}
@@ -381,13 +375,13 @@ function DialogTitleOrHeading({ inline, children }: { inline?: boolean; children
 }
 
 function DialogDescriptionOrText({ inline, children }: { inline?: boolean; children: React.ReactNode }) {
-  const cls = "text-xs text-[#8A8F98]";
+  const cls = "text-xs text-ob-text-2";
   return inline ? <p className={cls}>{children}</p> : <DialogDescription className={cls}>{children}</DialogDescription>;
 }
 
 function ErrorBox({ message }: { message: string }) {
   return (
-    <div role="alert" className="p-3 rounded-md bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs flex items-start gap-2.5">
+    <div role="alert" className="p-3 rounded-md bg-rose-500/10 border border-rose-500/30 text-ob-negative text-xs flex items-start gap-2.5">
       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
       <div className="leading-relaxed break-words min-w-0">{message}</div>
     </div>
@@ -433,23 +427,23 @@ function JobView({
         <div className="flex items-center justify-between gap-3 text-xs">
           <span className="font-semibold flex items-center gap-2 min-w-0">
             {running ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#5E6AD2] shrink-0" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-ob-accent shrink-0" />
             ) : job.status === "error" ? (
-              <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <AlertCircle className="w-3.5 h-3.5 text-ob-negative shrink-0" />
             ) : (
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-ob-positive shrink-0" />
             )}
-            <span className={`truncate ${running && isResumeMessage(job.message) ? "text-amber-300" : ""}`}>
+            <span className={`truncate ${running && isResumeMessage(job.message) ? "text-ob-warn" : ""}`}>
               {job.message || "Working…"}
             </span>
           </span>
-          <span className="font-mono text-[#8A8F98] tabular-nums">{progress}%</span>
+          <span className="font-mono text-ob-text-2 tabular-nums">{progress}%</span>
         </div>
-        <div className="h-1.5 w-full bg-[#191A1B] rounded-full overflow-hidden border border-[#23252A]" role="progressbar"
+        <div className="h-1.5 w-full bg-ob-raised rounded-full overflow-hidden border border-ob-line" role="progressbar"
           aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full bg-[#5E6AD2] transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
+          <div className="h-full bg-ob-accent transition-all duration-300 rounded-full" style={{ width: `${progress}%` }} />
         </div>
-        <div className="text-[11px] text-[#62666D]">
+        <div className="text-[11px] text-ob-muted">
           {job.filename} · {job.page_count} page{job.page_count === 1 ? "" : "s"}
           {job.report?.model ? ` · ${job.report.model}` : ""}
         </div>
@@ -473,7 +467,7 @@ function JobView({
 
       {job.status === "needs_confirmation" && (
         <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs space-y-3">
-          <div className="flex items-start gap-2 text-amber-300">
+          <div className="flex items-start gap-2 text-ob-warn">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
               <b>{job.conflict_path || "main.tex"}</b> already has content. Choose how to save the converted document.
@@ -481,7 +475,7 @@ function JobView({
           </div>
           <div className="flex flex-wrap gap-2 justify-end">
             <Button variant="outline" onClick={() => onCommit({ targetPath: "converted.tex" })}
-              className="h-8 px-3 text-xs border-[#23252A] bg-[#191A1B] text-[#F7F8F8] hover:bg-[#23252A]">
+              className="h-8 px-3 text-xs border-ob-line bg-ob-raised text-ob-text hover:bg-ob-line">
               Save as converted.tex
             </Button>
             <Button onClick={() => onCommit({ overwrite: true, targetPath: job.conflict_path || "main.tex" })}
@@ -496,7 +490,7 @@ function JobView({
         <div className="space-y-3">
           <ErrorBox message={job.error || error || "Conversion failed."} />
           <div className="flex justify-end">
-            <Button onClick={onRetry} className="h-8 text-xs bg-[#191A1B] border border-[#23252A] hover:bg-[#23252A] text-white">
+            <Button onClick={onRetry} className="h-8 text-xs bg-ob-raised border border-ob-line hover:bg-ob-line text-ob-text">
               Try again
             </Button>
           </div>
@@ -510,7 +504,7 @@ function JobView({
       {job.status === "done" && (
         <div className="flex justify-end gap-2">
           {job.result?.has_package && <DownloadPackageButton jobId={job.job_id} filename={job.filename} />}
-          <Button onClick={onClose} className="h-8 px-4 text-xs bg-[#5E6AD2] hover:bg-[#4F5BBE] text-white flex items-center gap-1.5">
+          <Button onClick={onClose} className="h-8 px-4 text-xs bg-ob-accent hover:bg-ob-accent-hover text-ob-on-accent flex items-center gap-1.5">
             {doneLabel} <ArrowRight className="w-3.5 h-3.5" />
           </Button>
         </div>
@@ -522,7 +516,7 @@ function JobView({
             type="button"
             variant="outline"
             onClick={() => onCancel()}
-            className="h-8 px-3 text-xs border-[#23252A] bg-[#191A1B] text-[#8A8F98] hover:text-rose-400 hover:bg-[#23252A]"
+            className="h-8 px-3 text-xs border-ob-line bg-ob-raised text-ob-text-2 hover:text-ob-negative hover:bg-ob-line"
           >
             Cancel conversion
           </Button>
@@ -549,7 +543,7 @@ function EditablePipelineProgress({ currentStage, isRunning }: { currentStage: s
 
   return (
     <div className="space-y-2">
-      <div className="text-xs text-[#8A8F98] font-medium uppercase tracking-wider flex items-center gap-1.5">
+      <div className="text-xs text-ob-text-2 font-medium uppercase tracking-wider flex items-center gap-1.5">
         <Layers className="w-3.5 h-3.5" /> Pipeline Progress
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -563,26 +557,26 @@ function EditablePipelineProgress({ currentStage, isRunning }: { currentStage: s
               key={st.id}
               className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2.5 transition-all ${
                 isActive
-                  ? "border-[#5E6AD2]/50 bg-[#5E6AD2]/10"
+                  ? "border-ob-accent/50 bg-ob-accent/10"
                   : isDone
-                  ? "border-emerald-500/20 bg-emerald-500/5 text-[#F7F8F8]"
-                  : "border-[#23252A] bg-[#191A1B]/40 text-[#62666D]"
+                  ? "border-emerald-500/20 bg-emerald-500/5 text-ob-text"
+                  : "border-ob-line bg-ob-raised/40 text-ob-muted"
               }`}
             >
               <div className="shrink-0">
                 {isDone ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="w-4 h-4 text-ob-positive" />
                 ) : isActive ? (
-                  <Loader2 className="w-4 h-4 text-[#5E6AD2] animate-spin" />
+                  <Loader2 className="w-4 h-4 text-ob-accent animate-spin" />
                 ) : (
-                  <div className="w-4 h-4 rounded-full border border-[#3B3D45] flex items-center justify-center text-[10px] text-[#62666D]" />
+                  <div className="w-4 h-4 rounded-full border border-ob-line flex items-center justify-center text-[10px] text-ob-muted" />
                 )}
               </div>
               <div className="min-w-0">
-                <div className={`font-semibold truncate ${isActive ? "text-[#F7F8F8]" : isDone ? "text-[#E6E8EC]" : "text-[#62666D]"}`}>
+                <div className={`font-semibold truncate ${isActive ? "text-ob-text" : isDone ? "text-ob-text" : "text-ob-muted"}`}>
                   {st.title}
                 </div>
-                <div className="text-[10px] text-[#8A8F98] truncate">{st.desc}</div>
+                <div className="text-[10px] text-ob-text-2 truncate">{st.desc}</div>
               </div>
             </div>
           );
@@ -611,19 +605,19 @@ function EditableReportView({ job }: { job: ConversionJob }) {
           value={`${(ed.assets?.referenced?.length ?? 0)}`}
           tone={tone(assetsOk)} />
       </div>
-      <p className="text-[11px] text-[#62666D] leading-relaxed">
+      <p className="text-[11px] text-ob-muted leading-relaxed">
         Editable LaTeX · {report.compiled ? "compiled" : "not compiled"} · pdfLaTeX ·{" "}
         {report.llm_used ? `polished with ${report.model}` : "deterministic (no LLM polish)"}
         {report.disclaimer ? ` · ${report.disclaimer}` : ""}
       </p>
       {failed.size > 0 && (
-        <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-300">
+        <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-[11px] text-ob-warn">
           Some quality checks did not fully pass: {[...failed].join(", ")}. The document is still editable
           and carries all of its text; review the flagged areas.
         </div>
       )}
       {ed.lint && (
-        <div className="text-[11px] text-[#62666D]">
+        <div className="text-[11px] text-ob-muted">
           Editability: {ed.lint.sections ?? 0} headings · {ed.lint.fontsize ?? 0} inline font-size ·{" "}
           {ed.lint.nodes ?? 0} positioned nodes
           {typeof ed.polish?.accepted === "number" ? ` · ${ed.polish.accepted}/${ed.polish.tried ?? 0} polish edits kept` : ""}
@@ -653,6 +647,7 @@ function ReportView({
       pageCount={report.page_count || job.page_count}
       page={page}
       onPageChange={onPageChange}
+      metrics={report.pages?.find((p) => p.number === page)}
       scoreFor={(n) => report.pages?.find((p) => p.number === n)?.similarity ?? job.pages.find((p) => p.number === n)?.similarity}
       pageMap={job.result?.page_map}
     />
@@ -696,7 +691,7 @@ function ExactReportView({ job, threshold, compare }: { job: ConversionJob; thre
         <Stat label="Needs a look" value={`${below} / ${report.page_count}`} tone={below ? "warn" : "good"} />
         <Stat label="Fallback pages" value={`${fallbacks} / ${report.page_count}`} tone={fallbacks ? "warn" : "good"} />
       </div>
-      <p className="text-[11px] text-[#62666D] leading-relaxed">
+      <p className="text-[11px] text-ob-muted leading-relaxed">
         Text target {pct(coverageTarget, 1)} · max text movement {maxShift}pt · similarity reference {pct(threshold, 0)} · pdfLaTeX · {report.llm_used ? report.model : "no LLM (positioned layout)"}
         {report.compiled_page_count != null && report.compiled_page_count !== report.page_count
           ? ` · compiled ${report.compiled_page_count} of ${report.page_count} pages`
@@ -709,19 +704,19 @@ function ExactReportView({ job, threshold, compare }: { job: ConversionJob; thre
       {compare}
 
       <details className="text-xs">
-        <summary className="cursor-pointer text-[#8A8F98] font-medium uppercase tracking-wider">Per-page detail</summary>
+        <summary className="cursor-pointer text-ob-text-2 font-medium uppercase tracking-wider">Per-page detail</summary>
         <table className="mt-2 w-full text-[11px]">
-          <thead className="text-[#62666D]">
+          <thead className="text-ob-muted">
             <tr><th className="text-left font-normal py-1">Page</th><th className="text-right font-normal">Similarity</th><th className="text-right font-normal">SSIM</th><th className="text-right font-normal">Text found</th><th className="text-right font-normal" title="Median distance a word moved from where it sits in the PDF">Text moved</th><th className="text-right font-normal">LLM calls</th><th className="text-right font-normal">Source</th></tr>
           </thead>
           <tbody>
             {report.pages.map((p) => (
-              <tr key={p.number} className="border-t border-[#23252A]" title={p.warnings.join("\n")}>
+              <tr key={p.number} className="border-t border-ob-line" title={p.warnings.join("\n")}>
                 <td className="py-1">{p.number}{p.warnings.length ? " ⚠" : ""}</td>
-                <td className="text-right font-mono tabular-nums text-[#8A8F98]">{pct(p.similarity)}</td>
+                <td className="text-right font-mono tabular-nums text-ob-text-2">{pct(p.similarity)}</td>
                 <td className="text-right font-mono tabular-nums">{p.ssim?.toFixed(3) ?? "—"}</td>
-                <td className={`text-right font-mono tabular-nums ${p.text_coverage != null && p.text_coverage >= coverageTarget ? "text-emerald-400" : "text-amber-400"}`}>{pct(p.text_coverage, 0)}</td>
-                <td className={`text-right font-mono tabular-nums ${p.displacement == null ? "text-[#62666D]" : p.displacement <= maxShift ? "text-emerald-400" : "text-amber-400"}`}>
+                <td className={`text-right font-mono tabular-nums ${p.text_coverage != null && p.text_coverage >= coverageTarget ? "text-ob-positive" : "text-ob-warn"}`}>{pct(p.text_coverage, 0)}</td>
+                <td className={`text-right font-mono tabular-nums ${p.displacement == null ? "text-ob-muted" : p.displacement <= maxShift ? "text-ob-positive" : "text-ob-warn"}`}>
                   {p.displacement == null ? "—" : `${p.displacement.toFixed(0)}pt`}
                 </td>
                 <td className="text-right font-mono tabular-nums">{p.attempts + p.compile_repairs}</td>
@@ -734,8 +729,8 @@ function ExactReportView({ job, threshold, compare }: { job: ConversionJob; thre
 
       {(report.warnings.length > 0 || report.pages.some((p) => p.warnings.length)) && (
         <details className="text-xs">
-          <summary className="cursor-pointer text-[#8A8F98] font-medium uppercase tracking-wider">Warnings</summary>
-          <ul className="mt-2 space-y-1 text-[11px] text-amber-300/90 list-disc pl-4">
+          <summary className="cursor-pointer text-ob-text-2 font-medium uppercase tracking-wider">Warnings</summary>
+          <ul className="mt-2 space-y-1 text-[11px] text-ob-warn/90 list-disc pl-4">
             {report.warnings.map((w, i) => <li key={`d${i}`}>{w}</li>)}
             {report.pages.flatMap((p) => p.warnings.map((w, i) => <li key={`p${p.number}-${i}`}>Page {p.number}: {w}</li>))}
           </ul>
@@ -794,23 +789,23 @@ function TemplateRulesPanel({ rules }: { rules?: TemplateRules | null }) {
     : [];
   if (!stated.length && !evidence.length) return null;
   return (
-    <div className="p-3 rounded-lg border border-[#5E6AD2]/30 bg-[#5E6AD2]/8 text-xs space-y-2">
-      <div className="flex items-center gap-2 font-semibold text-[#C7CAD1]">
-        <Info className="w-3.5 h-3.5 text-[#5E6AD2] shrink-0" />
+    <div className="p-3 rounded-lg border border-ob-accent/30 bg-ob-accent/8 text-xs space-y-2">
+      <div className="flex items-center gap-2 font-semibold text-ob-text-2">
+        <Info className="w-3.5 h-3.5 text-ob-accent shrink-0" />
         Template rules detected
       </div>
       {stated.length > 0 && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11px]">
           {stated.map(([label, text]) => (
             <React.Fragment key={label}>
-              <dt className="text-[#8A8F98]">{label}</dt>
-              <dd className="text-[#F7F8F8] break-words min-w-0">{text}</dd>
+              <dt className="text-ob-text-2">{label}</dt>
+              <dd className="text-ob-text break-words min-w-0">{text}</dd>
             </React.Fragment>
           ))}
         </dl>
       )}
       {evidence.length > 0 && (
-        <ul className="space-y-1 text-[11px] text-[#8A8F98] list-disc pl-4">
+        <ul className="space-y-1 text-[11px] text-ob-text-2 list-disc pl-4">
           {evidence.map((e, i) => (
             <li key={i} className="break-words">
               {e}

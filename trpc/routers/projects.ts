@@ -2,7 +2,7 @@ import { router, publicProcedure, protectedProcedure, projectProcedure, ownerPro
 import { z } from 'zod';
 import { db } from '@/db';
 import { projects, projectMembers, user, notifications, guestProjects, projectInvitations } from '@/db/schema';
-import { eq, and, or, ilike, sql } from 'drizzle-orm';
+import { eq, and, or, ilike, sql, inArray } from 'drizzle-orm';
 import { TRPCError } from '@trpc/server';
 import { filterProjects } from '@/lib/project-filters';
 import fs from 'fs';
@@ -280,6 +280,25 @@ export const projectsRouter = router({
     .mutation(async ({ input, ctx }) => {
       await db.update(projects).set({ isFavorite: input.isFavorite, updatedAt: new Date() }).where(eq(projects.id, ctx.project.id));
       return { success: true, id: ctx.project.id, isFavorite: input.isFavorite };
+    }),
+
+  deleteProjects: protectedProcedure
+    .input(z.object({ projectIds: z.array(z.string().min(1)).min(1) }))
+    .mutation(async ({ ctx, input }) => {
+      const ids = [...new Set(input.projectIds)];
+      return db.transaction(async (tx) => {
+        const deleted = await tx.delete(projects)
+          .where(and(eq(projects.ownerId, ctx.user.id), inArray(projects.id, ids)))
+          .returning({ id: projects.id });
+        if (deleted.length !== ids.length) {
+          // Roll back the entire selection if ownership changed during confirmation.
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Some projects are no longer available to delete. Nothing was deleted.",
+          });
+        }
+        return { count: deleted.length };
+      });
     }),
 
   deleteProject: ownerProcedure

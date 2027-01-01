@@ -193,7 +193,7 @@ def _text_area(doc: EditDoc, w: float, h: float):
     return (0.0, max(0.0, m["top"] - 4), w, min(h, h - m["bottom"] + 4))
 
 
-_EOL_HYPHEN = re.compile(r"([A-Za-z]+(?:-[A-Za-z]+)*)-[ \t]*\n[ \t]*([A-Za-z]+)")
+_EOL_HYPHEN = re.compile(r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)-[ \t]*\n[ \t]*([A-Za-z0-9]+)")
 
 
 def _join_eol_hyphens(text: str, doc: EditDoc) -> str:
@@ -222,8 +222,16 @@ def output_tokens(pdf: bytes, doc: EditDoc, vocab=None) -> Dict[int, List[str]]:
             area = _text_area(doc, pg.rect.width, pg.rect.height)
             kw = {"clip": pymupdf.Rect(*area)} if area else {}
             lines = []
-            for blk in pg.get_text("dict", **kw).get("blocks", []):
+            previous = None
+            for blk in pg.get_text("dict", flags=0, **kw).get("blocks", []):
                 for ln in blk.get("lines", []):
+                    # Adjacent cells are separate PDF lines even on the same baseline.
+                    # Prevent dehyphenation across a column boundary.
+                    box = ln["bbox"]
+                    if previous and lines[-1].rstrip().endswith("-") and (
+                            box[0] >= previous[2] or box[1] < previous[1] + 0.5 * (previous[3] - previous[1])):
+                        lines.append("")
+                    previous = box
                     # A skipped arrow or other math glyph can sit between text in adjacent spans.
                     lines.append("".join(" " if _MATH_OUT.search(sp.get("font", "")) else sp.get("text", "")
                                          for sp in ln.get("spans", [])))
@@ -238,18 +246,12 @@ def coverage_and_order(extract: DocExtract, doc: EditDoc, pdf: bytes) -> Dict:
     out = [w for toks in out_per_page.values() for w in toks]
     cov = compare_words(src, out)
     order = _order_ratio(src, out)
-    # per source-page coverage against the whole output multiset
-    page_cov = {}
-    from collections import Counter
-    out_c = Counter(w for w in out if len(w) >= 2)
+    page_cov, counts = {}, {}
     for pno, toks in src_per_page.items():
-        src_c = Counter(w for w in toks if len(w) >= 2)
-        if not src_c:
-            page_cov[pno] = 1.0
-            continue
-        got = sum(min(n, out_c.get(w, 0)) for w, n in src_c.items())
-        page_cov[pno] = round(got / sum(src_c.values()), 4)
-    return {"coverage": round(cov.coverage, 4), "extra_ratio": round(cov.extra_ratio, 4),
+        rendered = out_per_page.get(pno, [])
+        page_cov[pno] = round(compare_words(toks, rendered).coverage, 4)
+        counts[pno] = (len(toks), len(rendered))
+    return {"word_counts": counts, "coverage": round(cov.coverage, 4), "extra_ratio": round(cov.extra_ratio, 4),
             "order": round(order, 4), "page_coverage": page_cov,
             "missing": cov.missing[:25], "extra": cov.extra[:25]}
 
@@ -620,19 +622,26 @@ def page_extents(pdf: bytes, doc: EditDoc) -> Dict[int, Tuple[float, float]]:
     return out
 
 
-def page_overflow(doc: EditDoc, pdf: bytes) -> Dict:
+def page_overflow(doc: EditDoc, pdf: bytes, *, include_start=True) -> Dict:
     """How far each source page runs past its own output page: the height of its content on the
     extra pages it occupies (pt), from where each source page starts in the output."""
-    ps = page_start(doc, pdf)
     firsts = {}
-    for k, v in ps["landing"].items():
-        if "." not in k:
-            firsts[int(k)] = v
-    n_out = 0
     import pymupdf
     with pymupdf.open(stream=pdf, filetype="pdf") as d:
         n_out = d.page_count
-    ext = page_extents(pdf, doc)
+        # Headers, tables and repeated text can fool word matching. pdfTeX records
+        # the source number on every physical page, including continuation pages.
+        marks = [d.xref_get_key(pg.xref, "OBSource")[1] for pg in d]
+        if all(v.isdigit() for v in marks):
+            numbers = list(map(int, marks))
+            if numbers == sorted(numbers) and set(numbers) == set(range(1, doc.page_count + 1)):
+                for physical, source in enumerate(numbers, 1):
+                    firsts.setdefault(source, physical)
+    ps = page_start(doc, pdf) if include_start or not firsts else None
+    if not firsts:
+        landing = ps["landing"]
+        firsts = {int(k): v for k, v in landing.items() if "." not in k}
+    ext = page_extents(pdf, doc) if n_out > doc.page_count else {}
     top = (doc.profile.margins or {}).get("top", 72.0)
     known = sorted(firsts)
     over: Dict[int, float] = {}

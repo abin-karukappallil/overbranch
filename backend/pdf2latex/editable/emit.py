@@ -38,6 +38,7 @@ class Emitter:
         # page-locked: each source page is set on its own output page (a deck's slides already are)
         self.lock = (not deck) if lock is None else lock
         self.page_fit: Dict[int, Dict] = {}     # source page → fit directives (pagefit)
+        self.measured_pages: Dict[int, str] = {}
         self._cur_page: Optional[int] = None
         self.furniture = furniture
         self.backgrounds: Dict[int, str] = dict(backgrounds or {})
@@ -139,7 +140,8 @@ class Emitter:
         if self.lock:
             L.append("% Page-locked: every page of the PDF starts a new page here, so the pages and their page")
             L.append("% numbers stay as in the PDF. Redefine \\sourcepage to \\par to let the text flow freely.")
-            L.append("\\newcommand{\\sourcepage}[1]{\\clearpage}")
+            L.append(r"\newcommand{\sourcepage}[1]{\clearpage\ifdefined\pdfpageattr\pdfpageattr{/OBSource #1}\fi}")
+            L.append(r"\ifdefined\pdfpageattr\pdfpageattr{/OBSource 1}\fi")
             if getattr(self, "two_column", False):
                 L.append("% the PDF's column break (the next column of the same page)")
                 L.append("\\newcommand{\\sourcecolumn}[1]{\\newpage}")
@@ -246,6 +248,8 @@ class Emitter:
                 skip = "\\vskip-\\headrulewidth" if band == "top" else ""
                 L.append(f"  \\renewcommand{{\\{name}rule}}{{\\ifobchrome{line}{skip}\\fi}}%")
         L.append("}")
+        if f and f.header_pages and f.footer_pages - f.header_pages:
+            L.append(r"\fancypagestyle{obfooter}[obmain]{\fancyhead{}\renewcommand{\headrule}{}}")
         if f and f.plain_empty:
             L.append("\\fancypagestyle{plain}{\\fancyhf{}\\renewcommand{\\headrulewidth}{0pt}"
                      "\\renewcommand{\\footrulewidth}{0pt}}   % chapter-opening pages print nothing")
@@ -384,6 +388,7 @@ class Emitter:
         in_cols = False
         in_slide = False
         art_done: set = set()
+        measured_done = set()
         col_now = -1
         first = next((b for b in blocks if b.kind != "pagemark"), None)
         if self.lock and not self.two_column and not self.deck and first is not None \
@@ -408,6 +413,11 @@ class Emitter:
             if b.kind != "pagemark" and b.page not in art_done:
                 art_done.add(b.page)
                 body_lines.extend((line, b.id) for line in self._page_art(b.page))
+            if b.kind != "pagemark" and b.page in self.measured_pages:
+                if b.page not in measured_done:
+                    body_lines.append((self.measured_pages[b.page], b.id))
+                    measured_done.add(b.page)
+                continue
             if self.deck and not in_slide:
                 fitst = self._fit_of(b.page).get("stretch")
                 body_lines.append(("\\begin{slide}" + (f"\\setstretch{{{fmt(round(fitst * self._base_stretch(), 3))}}}"
@@ -1033,7 +1043,7 @@ class Emitter:
         parts = []
         for b in it.body:
             if isinstance(b, Para):
-                txt = self._para_lines_text(b).strip()
+                txt = self._para_lines_text(b, keep_breaks=b.keep_source_lines).strip()
                 if b.ends_mid and txt:
                     txt += "{\\parfillskip=0pt\\par}"
                 parts.append(txt)
@@ -1355,6 +1365,9 @@ class Emitter:
         self._cur_page = pno
         pf = self._fit_of(pno)
         out: List[str] = []
+        f = getattr(self, "furniture", None)
+        if f and f.header_pages and pno in f.footer_pages - f.header_pages:
+            out.append(r"\thispagestyle{obfooter}")
         if pf.get("enlarge"):
             out.append(f"\\enlargethispage{{{fmt(round(pf['enlarge'], 1))}bp}}")
         if pf.get("stretch"):
@@ -1871,5 +1884,6 @@ def emit_document(doc) -> Tuple[str, LineMap]:
     """Re-emit a whole EditDoc (after a compile repair or a polish edit) with its own settings."""
     em = Emitter(doc.profile, source_name=doc.title, furniture=doc.furniture,
                  backgrounds=getattr(doc, "backgrounds", {}) or {}, deck=getattr(doc, "deck", False))
+    em.measured_pages = doc.measured_pages
     em.page_fit = getattr(doc, "page_fit", {}) or {}
     return em.document(doc.blocks, contains_kind(doc.blocks, "note"))

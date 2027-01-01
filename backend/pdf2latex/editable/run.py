@@ -3,8 +3,7 @@ run.py — Editable-mode conversion job orchestration.
 
 Page-locked: extract → analyse (furniture, columns, profile, blocks, one hard mark per source
 page) → compose LaTeX → pagefit.finish (compile with a per-block degradation repair loop →
-heading calibration → the measured page-fit loop) → measure gates → optional text-only LLM polish
-(refused if it moves a page, a page start or a picture) → write into the project.
+heading calibration → the measured page-fit loop) → measure gates → write into the project.
 """
 
 from __future__ import annotations
@@ -254,15 +253,30 @@ def structure_summary(doc: EditDoc) -> Dict:
 # Async job entry point (called from pipeline.run_conversion)
 # ---------------------------------------------------------------------------
 
+def _local_package(jd, out_dir, pdf, report):
+    import zipfile
+
+    summary = ["# Editable conversion", "", f"Source pages: {report.page_count}",
+               f"Compiled pages: {report.compiled_page_count}", ""]
+    summary.extend(f"- Page {page.number}: {page.text_coverage:.1%} text coverage"
+                   for page in report.pages if page.text_coverage is not None)
+    summary.extend(report.warnings)
+    with zipfile.ZipFile(jd / "package.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.write(out_dir / "main.tex", "main.tex")
+        for asset in (out_dir / "assets").rglob("*"):
+            if asset.is_file() and not asset.is_symlink():
+                archive.write(asset, asset.relative_to(out_dir))
+        archive.writestr("output.pdf", pdf)
+        archive.writestr("report.md", "\n".join(summary))
+
+
 async def run_editable(job_id: str, pdf_bytes: bytes, project_id: str, overwrite: bool = False,
                        target_path: str = "main.tex", resume: bool = False,
                        saved_state: Optional[Dict] = None) -> None:
     from .. import jobs
     from ..config import get_settings
-    from ..llm import llm_available, model_name
     from ..pipeline import _page_count, _tex_available, compile_tex, _emit_trace
     from . import gates as G
-    from . import polish as POL
 
     settings = get_settings()
     jd = jobs.job_dir(job_id)
@@ -271,17 +285,33 @@ async def run_editable(job_id: str, pdf_bytes: bytes, project_id: str, overwrite
     (jd / "editable").mkdir(parents=True, exist_ok=True)
     started = time.time()
     doc = None
-    report = ConversionReport(page_count=0, model=model_name(), mode="editable",
+    report = ConversionReport(page_count=0, model="local", mode="editable",
                               coverage_target=settings.coverage_target)
     try:
         _set = lambda **kw: jobs.update_job(job_id, status="running", **kw)  # noqa: E731
         _set(stage="extracting", message="Extracting text, colours, images and vectors…", progress=0.02)
         source_name = (saved_state or {}).get("filename", "") or ""
+        from ..rebuild.inspect import inspect_pdf
+        from ..rebuild.ocr import ensure_text_layer
+        from ..rebuild.settings import get_rebuild_settings
+
+        source = jd / "source.pdf"
+        await asyncio.to_thread(source.write_bytes, pdf_bytes)
+        inspection = await asyncio.to_thread(inspect_pdf, source)
+        options = get_rebuild_settings()
+        if inspection.scanned_pages and options.ocr_enabled:
+            _set(stage="ocr", message="Reading scanned pages locally…", progress=0.06)
+            layer = jd / "local-ocr.pdf"
+            ocr = await asyncio.to_thread(ensure_text_layer, source, layer, inspection,
+                                          language=options.ocr_language, timeout_s=options.ocr_timeout_s)
+            report.warnings.extend(ocr.warnings)
+            if ocr.applied:
+                pdf_bytes = await asyncio.to_thread(layer.read_bytes)
         extract, doc = await asyncio.to_thread(extract_document, pdf_bytes, out_dir,
                                                f"assets/pdf_{job_id[:8]}", settings.max_pages)
         report.page_count = len(extract.pages)
         report.pages = [PageReport(number=p.number, warnings=list(p.warnings)) for p in extract.pages]
-        (jd / "source.pdf").write_bytes(doc.tobytes())
+
 
         _set(stage="analysing", message="Rebuilding the document structure…", progress=0.12)
         tex, doc_model, lm = await asyncio.to_thread(_assemble_enriched, extract, doc, out_dir, source_name)
@@ -289,7 +319,7 @@ async def run_editable(job_id: str, pdf_bytes: bytes, project_id: str, overwrite
         (jd / "editable" / "deterministic.tex").write_text(tex, encoding="utf-8")
 
         has_tex = _tex_available()
-        report.llm_used = llm_available() and settings.editable_polish
+        report.llm_used = False  # Local fallback must never contact copilot gateways.
         if not has_tex:
             report.warnings.append("No pdfLaTeX on the server: the LaTeX is generated but not compiled or verified.")
 
@@ -314,24 +344,20 @@ async def run_editable(job_id: str, pdf_bytes: bytes, project_id: str, overwrite
             gate_result["compiled_page_count"] = report.compiled_page_count
             gate_result["compiles"] = fit_info.get("compiles")
             gate_result["fit"] = fit_info.get("fit")
-
-        # No LLM decides where anything goes: placement is the page lock's and the measured fit's
-        # (settings.editable_vision is accepted and ignored).
-
-        # Polish pass (text-only LLM per flagged block), gated
-        if pdf is not None and report.llm_used:
-            _set(stage="polishing", message="Polishing tables, maths and lists…", progress=0.6)
-            tex, pdf, gate_result = await POL.polish_document(ctx, extract, doc_model, tex, pdf, lm,
-                                                              gate_result, settings, job_id)
-            if pdf is not None:
-                (jd / "output.pdf").write_bytes(pdf)
+            for n in doc_model.measured_pages:
+                report.pages[n - 1].fallback = "layout"
+                report.pages[n - 1].warnings.append(
+                    "Kept the original line spacing in editable rows to preserve the page layout.")
 
         report.editable = _build_editable_report(doc_model, gate_result)
         report.compiled = pdf is not None
         _apply_page_reports(report, doc_model, gate_result)
 
         (out_dir / "main.tex").write_text(tex, encoding="utf-8")
-        jobs.update_job(job_id, stage="writing", message="Writing files into the project…", progress=0.96,
+        if pdf is None:
+            raise RuntimeError("Could not verify the editable project. Check the server’s TeX installation and compile log.")
+        await asyncio.to_thread(_local_package, jd, out_dir, pdf, report)
+        jobs.update_job(job_id, result_extra={"has_package": True}, stage="writing", message="Writing files into the project…", progress=0.96,
                         report=report.to_dict())
         try:
             written = await asyncio.to_thread(write_output_to_project, project_id, out_dir, "main.tex",
@@ -341,15 +367,15 @@ async def run_editable(job_id: str, pdf_bytes: bytes, project_id: str, overwrite
                 "Conversion complete (some quality checks did not pass; see the report)."
             updated_pages = [
                 {"number": pr.number, "status": "done", "similarity": None,
-                 "text_coverage": pr.text_coverage, "attempts": 1, "fallback": None}
+                 "text_coverage": pr.text_coverage, "attempts": 1, "fallback": pr.fallback}
                 for pr in report.pages
             ]
             jobs.update_job(job_id, status=status, stage="done", progress=1.0, message=msg,
-                            result=written, report=report.to_dict(), pages=updated_pages)
+                            result={**written, "has_package": True}, report=report.to_dict(), pages=updated_pages)
         except FileConflictError as fc:
             updated_pages = [
                 {"number": pr.number, "status": "done", "similarity": None,
-                 "text_coverage": pr.text_coverage, "attempts": 1, "fallback": None}
+                 "text_coverage": pr.text_coverage, "attempts": 1, "fallback": pr.fallback}
                 for pr in report.pages
             ]
             jobs.update_job(job_id, status="needs_confirmation", stage="needs_confirmation", progress=1.0,
@@ -382,6 +408,7 @@ def _build_editable_report(doc_model: EditDoc, gate_result: Dict) -> Dict:
 def _apply_page_reports(report: ConversionReport, doc_model: EditDoc, gate_result: Dict):
     cov = gate_result.get("page_coverage", {})
     for pr in report.pages:
+        pr.source_words, pr.output_words = gate_result.get("word_counts", {}).get(pr.number, (None, None))
         pr.text_coverage = cov.get(pr.number)
         pr.status = "done"
 

@@ -69,8 +69,10 @@ REASON_TEXT = {
     "table": "contains a table, check its cells",
     "math": "contains math rebuilt without seeing the page",
     "score": "match score is below the threshold",
+    "figures": "figure size or position differs from the source",
     "coverage": "text coverage is below the target",
     "overflow": "runs past one page",
+    "local text recovery": "recovered locally, check equations, tables and figure placement",
     "image fallback": "kept as an image of the source page, not editable text",
     "repairs exhausted": "did not compile after every repair",
 }
@@ -493,7 +495,9 @@ def _report(ctx: RebuildCtx, build: package.MergedBuild, info: _RunInfo, probe: 
     low = _low_confidence(ctx, build)
     pages = []
     for n, pr in sorted(ctx.results.items()):
+        source_words, output_words = build.word_counts.get(n, (None, None))
         pages.append(PageReport(
+            source_words=source_words, output_words=output_words,
             number=n, status=pr.status, similarity=None if pr.score is None else round(pr.score, 4),
             ssim=None if pr.ssim is None else round(pr.ssim, 4),
             text_coverage=round(build.coverage.get(n, pr.coverage or 0.0), 4),

@@ -10,7 +10,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { authFetch } from "@/lib/api-client";
-import { BACKEND_URL } from "./usePdfConversionJob";
+import { BACKEND_URL, type PageReport } from "./usePdfConversionJob";
 import { pct } from "./shared";
 
 type Which = "original" | "converted" | "diff";
@@ -22,6 +22,7 @@ export interface ComparePreviewProps {
   page: number;
   onPageChange: (page: number) => void;
   /** 0..1 match score of each source page (index = page - 1); null when not measured. */
+  metrics?: PageReport;
   scoreFor?: (page: number) => number | null | undefined;
   /** Source page -> output pages (rebuild jobs); only used for the caption. */
   pageMap?: Record<string, number[]> | null;
@@ -54,11 +55,11 @@ function usePreviewCache(jobId: string) {
   }, [jobId]);
 
   const request = useCallback(
-    (page: number, which: Which) => {
-      const key = `${page}:${which}`;
+    (page: number, which: Which, output?: number) => {
+      const key = `${page}:${which}:${output ?? ""}`;
       if (urls.current.has(key) || inflight.current.has(key) || failedKeys.current.has(key)) return;
       inflight.current.add(key);
-      authFetch(`${BACKEND_URL}/api/convert/pdf/${jobId}/preview/${page}?which=${which}`)
+      authFetch(`${BACKEND_URL}/api/convert/pdf/${jobId}/preview/${page}?which=${which}${output ? "&output_page=" + output : ""}`)
         .then(async (r) => {
           if (!r.ok) throw new Error(String(r.status));
           const url = URL.createObjectURL(await r.blob());
@@ -80,39 +81,42 @@ function usePreviewCache(jobId: string) {
     [jobId]
   );
 
-  const get = (page: number, which: Which) => {
-    const key = `${page}:${which}`;
+  const get = (page: number, which: Which, output?: number) => {
+    const key = `${page}:${which}:${output ?? ""}`;
     return { url: urls.current.get(key) ?? null, failed: failed.has(key) };
   };
 
-  const retry = (page: number, which: Which) => {
-    const key = `${page}:${which}`;
+  const retry = (page: number, which: Which, output?: number) => {
+    const key = `${page}:${which}:${output ?? ""}`;
     failedKeys.current.delete(key);
     setFailed((prev) => {
       const next = new Set(prev);
       next.delete(key);
       return next;
     });
-    request(page, which);
+    request(page, which, output);
   };
 
   return { request, get, retry };
 }
 
-export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor, pageMap }: ComparePreviewProps) {
+export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor, metrics, pageMap }: ComparePreviewProps) {
   const [showDiff, setShowDiff] = useState(false);
   const [draft, setDraft] = useState(String(page));
   const cache = usePreviewCache(jobId);
   const { request } = cache;
   const total = Math.max(1, pageCount);
+  const [selected, setSelected] = useState<number>();
+  const outPages = pageMap?.[String(page)];
+  const output = selected && outPages?.includes(selected) ? selected : outPages?.[0];
   const rightWhich: Which = showDiff ? "diff" : "converted";
 
   useEffect(() => setDraft(String(page)), [page]);
 
   useEffect(() => {
     request(page, "original");
-    request(page, rightWhich);
-  }, [request, page, rightWhich]);
+    request(page, rightWhich, output);
+  }, [request, page, rightWhich, output]);
 
   const go = useCallback(
     (n: number) => {
@@ -140,7 +144,7 @@ export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor,
     return () => window.removeEventListener("keydown", onKey);
   }, [go, page, total]);
 
-  const outPages = pageMap?.[String(page)];
+
   const outLabel =
     outPages && outPages.length
       ? outPages.length === 1
@@ -150,19 +154,25 @@ export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor,
   const score = scoreFor?.(page);
 
   const original = cache.get(page, "original");
-  const right = cache.get(page, rightWhich);
+  const right = cache.get(page, rightWhich, output);
 
   return (
     <div className="space-y-2" id="pdf-import-compare">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-xs text-[#8A8F98] font-medium uppercase tracking-wider">Original vs compiled</div>
+        <div className="text-xs text-ob-text-2 font-medium uppercase tracking-wider">Original vs compiled</div>
         <div className="flex flex-wrap items-center gap-1.5">
-          <label className="flex items-center gap-1.5 text-[11px] text-[#8A8F98] mr-1 cursor-pointer select-none">
+          {outPages && outPages.length > 1 && (
+            <select aria-label="Compiled page" value={output} className="bg-ob-raised text-xs"
+              onChange={e => setSelected(Number(e.target.value))}>
+              {outPages.map(n => <option key={n} value={n}>Output p.{n}</option>)}
+            </select>
+          )}
+          <label className="flex items-center gap-1.5 text-[11px] text-ob-text-2 mr-1 cursor-pointer select-none">
             <input type="checkbox" checked={showDiff} onChange={(e) => setShowDiff(e.target.checked)} />
             Highlight differences
           </label>
           <Button variant="outline" size="icon" aria-label="Previous page" disabled={page <= 1} onClick={() => go(page - 1)}
-            className="h-7 w-7 border-[#23252A] bg-[#191A1B]"><ChevronLeft className="w-3.5 h-3.5" /></Button>
+            className="h-7 w-7 border-ob-line bg-ob-raised"><ChevronLeft className="w-3.5 h-3.5" /></Button>
           <form
             className="flex items-center gap-1 text-[11px] font-mono tabular-nums"
             onSubmit={(e) => {
@@ -176,14 +186,21 @@ export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor,
               value={draft}
               onChange={(e) => setDraft(e.target.value.replace(/[^0-9]/g, ""))}
               onBlur={() => (draft ? go(Number(draft)) : setDraft(String(page)))}
-              className="w-9 h-7 rounded-md border border-[#23252A] bg-[#191A1B] text-center text-[#F7F8F8] outline-none focus:border-[#5E6AD2]"
+              className="w-9 h-7 rounded-md border border-ob-line bg-ob-raised text-center text-ob-text outline-none focus:border-ob-accent"
             />
-            <span className="text-[#8A8F98]">/ {total}</span>
+            <span className="text-ob-text-2">/ {total}</span>
           </form>
           <Button variant="outline" size="icon" aria-label="Next page" disabled={page >= total} onClick={() => go(page + 1)}
-            className="h-7 w-7 border-[#23252A] bg-[#191A1B]"><ChevronRight className="w-3.5 h-3.5" /></Button>
+            className="h-7 w-7 border-ob-line bg-ob-raised"><ChevronRight className="w-3.5 h-3.5" /></Button>
         </div>
       </div>
+      {metrics?.source_words != null && metrics.output_words != null && (
+        <div className="text-xs text-ob-text-2 tabular-nums">
+          {metrics.source_words === 0 ? "No extractable source words" : `${metrics.source_words} source words`}
+          {" → "}{metrics.output_words} compiled words{outPages && outPages.length > 1 ? " across all mapped pages" : ""}
+          {metrics.source_words > 0 && metrics.text_coverage != null && ` · ${pct(metrics.text_coverage)} text coverage`}
+        </div>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <Pane
           label={`Original · p.${page}`}
@@ -197,10 +214,10 @@ export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor,
           alt={`${showDiff ? "Difference heatmap" : "Compiled page"} for page ${page}`}
           url={right.url}
           failed={right.failed}
-          onRetry={() => cache.retry(page, rightWhich)}
+          onRetry={() => cache.retry(page, rightWhich, output)}
         />
       </div>
-      <p className="text-[10px] text-[#62666D]">
+      <p className="text-[10px] text-ob-muted">
         Use ← / → to flip pages. {score != null ? "The match score compares the rendered pages. " : ""}Closest match, not pixel-exact.
       </p>
     </div>
@@ -208,24 +225,28 @@ export function ComparePreview({ jobId, pageCount, page, onPageChange, scoreFor,
 }
 
 function Pane({ label, alt, url, failed, onRetry }: { label: string; alt: string; url: string | null; failed: boolean; onRetry: () => void }) {
+  const [zoom, setZoom] = useState(false);
   return (
-    <figure className="rounded-lg border border-[#23252A] bg-white/95 overflow-hidden min-w-0">
-      <figcaption className="px-2 py-1 text-[10px] uppercase tracking-wider bg-[#191A1B] text-[#8A8F98] truncate" title={label}>
+    <figure className="rounded-lg border border-ob-line bg-white/95 overflow-hidden min-w-0">
+      <figcaption className="px-2 py-1 text-[10px] uppercase tracking-wider bg-ob-raised text-ob-text-2 truncate" title={label}>
         {label}
       </figcaption>
-      <div className="aspect-[1/1.3] flex items-center justify-center">
+      <div className="aspect-[1/1.3] overflow-auto">
         {url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt={alt} className="w-full h-full object-contain" />
+          <button type="button" aria-label={zoom ? "Zoom out" : "Zoom in"} aria-pressed={zoom}
+            onClick={() => setZoom(!zoom)} className={zoom ? "w-[200%] cursor-zoom-out" : "w-full h-full cursor-zoom-in"}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={url} alt={alt} className="w-full h-full object-contain" />
+          </button>
         ) : failed ? (
           <div className="flex flex-col items-center gap-1.5">
-            <span className="text-[11px] text-[#62666D]">Preview unavailable</span>
-            <button type="button" onClick={onRetry} className="text-[11px] text-[#5E6AD2] hover:underline">
+            <span className="text-[11px] text-ob-muted">Preview unavailable</span>
+            <button type="button" onClick={onRetry} className="text-[11px] text-ob-accent hover:underline">
               Retry
             </button>
           </div>
         ) : (
-          <Loader2 className="w-4 h-4 animate-spin text-[#8A8F98]" aria-label="Loading preview" />
+          <Loader2 className="w-4 h-4 animate-spin text-ob-text-2" aria-label="Loading preview" />
         )}
       </div>
     </figure>

@@ -195,8 +195,15 @@ def _guest_session(session_id: str, request: Request) -> Dict[str, Any]:
 
 @router.get("/api/convert/pdf/config")
 async def conversion_config():
+    from pdf2latex.rebuild import probe
+    from pdf2latex.rebuild.settings import editable_engine
     s = get_settings()
+    cached = probe.probe_cached()
     return {
+        "engine": editable_engine(),
+        "editable_model": model_name(),
+        "editable_available": llm_available(),
+        "vision_available": s.editable_vision and (cached.vision_ok if cached else None),
         "llm_available": llm_available(),
         "model": model_name(),
         "max_file_mb": s.max_file_mb,
@@ -318,16 +325,31 @@ async def commit_conversion(job_id: str, payload: CommitRequest,
     return {"success": True, "result": result}
 
 
+@router.get("/api/convert/pdf/{job_id}/package.zip")
+async def download_package(job_id: str, auth: Dict[str, Any] = Depends(get_current_user_or_guest)):
+    from fastapi.responses import FileResponse
+    state = _owned_job(job_id, auth)
+    path = jobs.job_dir(job_id) / "package.zip"
+    if not (state.get("result") or {}).get("has_package") or not path.is_file():
+        raise HTTPException(status_code=404, detail="Package unavailable")
+    return FileResponse(path, media_type="application/zip", filename="project.zip")
+
+
 @router.get("/api/convert/pdf/{job_id}/preview/{page}")
-async def preview_page(job_id: str, page: int, which: str = "original",
+async def preview_page(job_id: str, page: int, which: str = "original", output_page: Optional[int] = None,
                        auth: Dict[str, Any] = Depends(get_current_user_or_guest)):
-    _owned_job(job_id, auth)
+    state = _owned_job(job_id, auth)
+    mapping = (state.get("result") or {}).get("page_map") or {}
+    pages = mapping.get(str(page)) or [page]
+    output_page = output_page or pages[0]
+    if output_page not in pages:
+        raise HTTPException(status_code=422, detail="Invalid output page")
     if which not in ("original", "converted", "diff"):
         raise HTTPException(status_code=422, detail="which must be original, converted or diff")
     jd = jobs.job_dir(job_id)
-    cache = jd / "previews" / f"{which}_{page}.png"
+    cache = jd / "previews" / f"{which}_{page}_{output_page}.png"
     if not cache.exists():
-        png = await asyncio.to_thread(_render_preview, jd, page, which)
+        png = await asyncio.to_thread(_render_preview, jd, page, which, output_page)
         if png is None:
             raise HTTPException(status_code=404, detail="Preview not available for this page.")
         cache.parent.mkdir(parents=True, exist_ok=True)
@@ -336,7 +358,7 @@ async def preview_page(job_id: str, page: int, which: str = "original",
                     headers={"Cache-Control": "private, max-age=600"})
 
 
-def _render_preview(jd, page: int, which: str) -> Optional[bytes]:
+def _render_preview(jd, page: int, which: str, output_page=None) -> Optional[bytes]:
     import pymupdf
     from pdf2latex.verify import diff_heatmap_png, render_pdf_pages
 
@@ -345,15 +367,16 @@ def _render_preview(jd, page: int, which: str) -> Optional[bytes]:
     target = src if which == "original" else out
     if not target.exists():
         return None
+    index = page if which == "original" else (output_page or page)
     with pymupdf.open(str(target)) as d:
-        if page < 1 or page > d.page_count:
+        if index < 1 or index > d.page_count:
             return None
         if which != "diff":
-            return d[page - 1].get_pixmap(dpi=dpi, alpha=False).tobytes("png")
+            return d[index - 1].get_pixmap(dpi=dpi, alpha=False).tobytes("png")
     if not src.exists():
         return None
     a = render_pdf_pages(src, dpi, first=page, last=page)
-    b = render_pdf_pages(out, dpi, first=page, last=page)
+    b = render_pdf_pages(out, dpi, first=index, last=index)
     if not a or not b:
         return None
     return diff_heatmap_png(a[0], b[0])

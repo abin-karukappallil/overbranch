@@ -102,6 +102,9 @@ def vocabulary(lines: Iterable[str]) -> Tuple[Set[str], Set[str]]:
 def keep_hyphen(left: str, right: str, words: Set[str], compounds: Set[str]) -> bool:
     """Whether the hyphen ending ``left`` (a line's last token, "high-") belongs to the word it
     joins with ``right`` (the next line's first token)."""
+    # Numeric ranges, file names and identifiers can wrap at a literal hyphen.
+    if re.search(r"\d-$", left) or re.match(r"\d", right):
+        return True
     lm = re.search(r"([A-Za-z]+(?:-[A-Za-z]+)*)-$", left)
     rm = re.match(r"[A-Za-z]+(?:-[A-Za-z]+)*", right)
     if not lm or not rm:

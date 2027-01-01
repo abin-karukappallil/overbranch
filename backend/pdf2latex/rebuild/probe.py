@@ -1,13 +1,4 @@
-"""
-probe.py — Do the configured model endpoints answer text and inspect images?
-
-The gateways have been seen rejecting image input, and ModelProvider then silently answers from a
-text-only copy of the call (reported as `images_dropped`). The rebuild pipeline is only worth running
-when the model sees the pages, so a job asks `probe_gateway()` first: a one-word text call and a
-vision call that must read a random code off a generated PNG. The result is cached per process for
-`probe_ttl_s`; a refresh first clears the providers' remembered "no images" latch so a transient
-"empty response" does not leave the process text-only forever.
-"""
+"""Cache gateway text and image capability checks for editable imports."""
 
 import asyncio
 import io
@@ -18,8 +9,8 @@ import weakref
 from dataclasses import dataclass
 from typing import Optional
 
-from providers.router import reset_image_support
 
+from ..config import get_settings
 from ..llm import LLMCallFailed, complete_ex, llm_available
 from .settings import get_rebuild_settings
 
@@ -82,7 +73,7 @@ def _code_png(code: str) -> bytes:
 async def _ask(user: str, images: tuple = ()):
     return await asyncio.wait_for(
         complete_ex("You are a connectivity check. Answer exactly as asked, nothing else.", user, images,
-                    timeout=_PROBE_TIMEOUT_S, retries=0, concurrency=1, max_tokens=64, label="probe"),
+                    timeout=_PROBE_TIMEOUT_S, retries=0, concurrency=1, max_tokens=4096, label="probe"),
         _PROBE_TIMEOUT_S + 5)
 
 
@@ -96,6 +87,8 @@ async def _run_probe() -> Probe:
     if not reply.text.strip():
         return Probe(False, False, "text probe failed: empty response", _clock())
 
+    if not get_settings().editable_vision:
+        return Probe(True, False, "vision disabled by server", _clock())
     code = "".join(random.choice(_CODE_ALPHABET) for _ in range(5))
     try:
         vision = await _ask("The image shows a 5-character code. Reply with only that code.",
@@ -121,8 +114,6 @@ async def probe_gateway(force: bool = False) -> Probe:
     async with _lock_for_loop():
         if not force and _fresh(_cache):
             return _cache
-        if llm_available():
-            reset_image_support()
         try:
             result = await _run_probe()
         except asyncio.CancelledError:

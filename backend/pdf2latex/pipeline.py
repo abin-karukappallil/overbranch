@@ -96,6 +96,8 @@ class Score:
     extra_ratio: float = 0.0
     shift_pt: float = 0.0
     displacement: Optional[float] = None  # median pt a word moved from its place in the PDF
+    source_words: Optional[int] = None
+    output_words: Optional[int] = None
     clipped: bool = False  # text runs off the page edge
 
     @property
@@ -390,10 +392,12 @@ async def _score(ctx: Ctx, page: PageExtract, pdf: bytes) -> Optional[Score]:
     cmp = await asyncio.to_thread(compare_pages, ctx.originals[page.number - 1], rendered[0], ctx.settings.render_dpi)
     overflow = len(rendered) > 1
     words_by_page = await asyncio.to_thread(extract_words_from_pdf, pdf)
-    cov = compare_words(tokenize(page.text), [w for i in sorted(words_by_page) for w in words_by_page[i]])
+    source = tokenize(page.text)
+    output = [w for i in sorted(words_by_page) for w in words_by_page[i]]
+    cov = compare_words(source, output)
     moved = await asyncio.to_thread(displacement, ctx.src_words.get(page.number, []), words_with_boxes(pdf, 0))
     return Score(value=cmp.score * (OVERFLOW_PENALTY if overflow else 1.0), ssim=cmp.ssim, pixel_diff=cmp.pixel_diff,
-                 coverage=cov.coverage, missing=[w for w, _ in cov.missing], overflow=overflow, regions=cmp.regions,
+                 source_words=len(source), output_words=len(output), coverage=cov.coverage, missing=[w for w, _ in cov.missing], overflow=overflow, regions=cmp.regions,
                  extra=[w for w, _ in cov.extra], extra_ratio=cov.extra_ratio, shift_pt=cmp.shift_pt,
                  displacement=moved)
 
@@ -597,6 +601,7 @@ async def _process_page(ctx: Ctx, page: PageExtract, sem: asyncio.Semaphore) -> 
 
         if sc is not None:
             pr.similarity, pr.ssim, pr.pixel_diff = round(sc.value, 4), round(sc.ssim, 4), round(sc.pixel_diff, 4)
+            pr.source_words, pr.output_words = sc.source_words, sc.output_words
             pr.text_coverage, pr.overflow = round(sc.coverage, 4), sc.overflow
             pr.extra_ratio, pr.shift_pt = round(sc.extra_ratio, 4), sc.shift_pt
             pr.displacement = round(sc.displacement, 2) if sc.displacement is not None else None
