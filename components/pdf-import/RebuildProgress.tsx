@@ -75,28 +75,28 @@ export function RebuildProgress({ job, isRunning }: { job: ConversionJob; isRunn
               aria-current={isActive ? "step" : undefined}
               className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2.5 transition-all ${
                 isActive
-                  ? "border-[#5E6AD2]/60 bg-[#5E6AD2]/12"
+                  ? "border-ob-accent/60 bg-ob-accent/12"
                   : inFlight
-                  ? "border-[#5E6AD2]/30 bg-[#5E6AD2]/5"
+                  ? "border-ob-accent/30 bg-ob-accent/5"
                   : isDone
                   ? "border-emerald-500/20 bg-emerald-500/5"
-                  : "border-[#23252A] bg-[#191A1B]/40"
+                  : "border-ob-line bg-ob-raised/40"
               }`}
             >
               <div className="shrink-0">
                 {isDone ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle2 className="w-4 h-4 text-ob-positive" />
                 ) : isActive || inFlight ? (
-                  <Loader2 className={`w-4 h-4 animate-spin ${isActive ? "text-[#5E6AD2]" : "text-[#5E6AD2]/60"}`} />
+                  <Loader2 className={`w-4 h-4 animate-spin ${isActive ? "text-ob-accent" : "text-ob-accent/60"}`} />
                 ) : (
-                  <div className="w-4 h-4 rounded-full border border-[#3B3D45]" />
+                  <div className="w-4 h-4 rounded-full border border-ob-line" />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className={`font-semibold truncate ${isActive || inFlight ? "text-[#F7F8F8]" : isDone ? "text-[#E6E8EC]" : "text-[#62666D]"}`}>
+                <div className={`font-semibold truncate ${isActive || inFlight ? "text-ob-text" : isDone ? "text-ob-text" : "text-ob-muted"}`}>
                   {st.title}
                 </div>
-                <div className={`text-[10px] truncate ${count && !isDone ? "font-mono tabular-nums text-[#C7CAD1]" : "text-[#8A8F98]"}`}>
+                <div className={`text-[10px] truncate ${count && !isDone ? "font-mono tabular-nums text-ob-text-2" : "text-ob-text-2"}`}>
                   {detail}
                 </div>
               </div>
