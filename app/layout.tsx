@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Archivo_Black, Space_Mono, Inter, IBM_Plex_Sans, IBM_Plex_Mono, Newsreader } from "next/font/google";
+import { Archivo_Black, Space_Mono, Inter, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
+import "@fontsource-variable/newsreader/index.css";
 import "./globals.css";
 import { TRPCProvider } from "@/trpc/client";
 import { ThemeProvider } from "@/providers/ThemeProvider";
@@ -35,13 +36,6 @@ const plexMono = IBM_Plex_Mono({
   weight: ["400", "500"],
   subsets: ["latin"],
   variable: "--font-plex-mono",
-  preload: false,
-});
-
-const newsreader = Newsreader({
-  weight: ["400", "500"],
-  subsets: ["latin"],
-  variable: "--font-newsreader",
   preload: false,
 });
 
@@ -133,7 +127,7 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning className="scroll-smooth">
       <body
-        className={`${archivoBlack.variable} ${spaceMono.variable} ${inter.variable} ${plexSans.variable} ${plexMono.variable} ${newsreader.variable} font-sans antialiased min-h-screen bg-background text-foreground`}
+        className={`${archivoBlack.variable} ${spaceMono.variable} ${inter.variable} ${plexSans.variable} ${plexMono.variable} font-sans antialiased min-h-screen bg-background text-foreground`}
       >
         <ThemeProvider
           attribute="class"

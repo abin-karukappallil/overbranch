@@ -383,11 +383,53 @@ function collectCompileNotices(body: any): string[] {
   return out;
 }
 
-export function EditorLayout({
+function useEditorProject(projectId: EditorLayoutProps["projectId"]) {
+  return trpc.projects.getById.useQuery(
+    { projectId: projectId! },
+    {
+      enabled: !!projectId,
+      retry: false,
+    }
+  );
+}
+
+export function EditorLayout(props: EditorLayoutProps) {
+  const { projectId } = props;
+  const { data, isLoading, isError: isProjectError, error: projectError } = useEditorProject(projectId);
+
+  // Render 403 Forbidden Access Denied screen if user lacks authorization
+  if (projectId && isProjectError) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground p-6 text-center space-y-6 animate-fade-in">
+        <div className="p-4 rounded-3xl bg-rose-500/10 border border-rose-500/30 text-rose-400 shadow-xl">
+          <ShieldAlert className="w-12 h-12" />
+        </div>
+        <div className="space-y-2 max-w-md">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">403 Forbidden — Access Denied</h1>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            {projectError?.message || "You do not have permission to view or edit this project. Access is restricted exclusively to the project owner and invited co-authors."}
+          </p>
+        </div>
+        <Button asChild size="lg" className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-medium px-6 shadow-lg shadow-indigo-500/20">
+          <Link href="/dashboard">Return to Dashboard</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return <EditorWorkspace {...props} projectDetail={data} isProjectLoading={isLoading} />;
+}
+
+function EditorWorkspace({
+  projectDetail,
+  isProjectLoading,
   projectId,
   isGuest: propIsGuest,
   expiresAt: propExpiresAt,
-}: EditorLayoutProps) {
+}: EditorLayoutProps & {
+  projectDetail: ReturnType<typeof useEditorProject>["data"];
+  isProjectLoading: boolean;
+}) {
   const [code, setCode] = useState(initialLatexCode);
   const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "unsaved">("saved");
   const [activeMobileTab, setActiveMobileTab] = useState<"code" | "files" | "pdf" | "ai" | "split">("code");
@@ -1023,20 +1065,6 @@ export function EditorLayout({
     ]);
   };
 
-  // Fetch real project metadata & user authorization status
-  const {
-    data: projectDetail,
-    isLoading: isProjectLoading,
-    isError: isProjectError,
-    error: projectError,
-  } = trpc.projects.getById.useQuery(
-    { projectId: projectId! },
-    {
-      enabled: !!projectId,
-      retry: false,
-    }
-  );
-
   const isViewer = projectDetail?.role === "Viewer";
   const isGuestMode = propIsGuest || !!(projectDetail as any)?.isGuest;
 
@@ -1439,26 +1467,6 @@ export function EditorLayout({
   const lastCodeChangeRef = useRef<string | null>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const mobileChatScrollRef = useRef<HTMLDivElement>(null);
-
-  // Render 403 Forbidden Access Denied screen if user lacks authorization
-  if (projectId && isProjectError) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen bg-background text-foreground p-6 text-center space-y-6 animate-fade-in">
-        <div className="p-4 rounded-3xl bg-rose-500/10 border border-rose-500/30 text-rose-400 shadow-xl">
-          <ShieldAlert className="w-12 h-12" />
-        </div>
-        <div className="space-y-2 max-w-md">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">403 Forbidden — Access Denied</h1>
-          <p className="text-sm text-muted-foreground leading-relaxed">
-            {projectError?.message || "You do not have permission to view or edit this project. Access is restricted exclusively to the project owner and invited co-authors."}
-          </p>
-        </div>
-        <Button asChild size="lg" className="bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-medium px-6 shadow-lg shadow-indigo-500/20">
-          <Link href="/dashboard">Return to Dashboard</Link>
-        </Button>
-      </div>
-    );
-  }
 
   // Auto-scroll chat window to bottom when new messages, thinking state, diffs, or agent progress steps update
   useEffect(() => {

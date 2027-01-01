@@ -91,6 +91,7 @@
 }
 
 :root {
+  --font-newsreader: "Newsreader Variable";
   --radius: 0.75rem;
   --background: #F3F4F6;
   --foreground: #1E293B;

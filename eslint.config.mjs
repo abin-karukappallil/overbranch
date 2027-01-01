@@ -12,6 +12,11 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    ".bench-baseline/**",
+    "backend/.venv/**",
+    "public/browser-codex/runtime/**",
+    "public/browser-tex/runtime/**",
+    "uploads/**",
   ]),
 ]);
 

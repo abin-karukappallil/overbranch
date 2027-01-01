@@ -25,7 +25,7 @@ export function OverBranchLogo({
   colored = true,
   showBeta = false,
 }: LogoProps) {
-  const reactId = React.useId ? React.useId().replace(/:/g, "") : "obLogo";
+  const reactId = React.useId().replace(/:/g, "");
   const gradientId = `obLogoGrad_${reactId}`;
 
   const pixelSize =

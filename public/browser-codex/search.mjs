@@ -36,11 +36,11 @@ export async function requestCompletion(request, data, signal, stream = true) {
   const body = modelRequest(data.model, data.payload, data.previousSearch, data.webSearch);
   body.stream = stream;
   const send = () => request("/v1/responses", {method:"POST", signal, body:JSON.stringify(body)});
-  function useBasicSearch() {
+  function applyBasicSearch() {
     delete body.max_tool_calls;
     delete body.tools[0].search_context_size;
   }
-  if (body.max_tool_calls && basicSearchModels.has(data.model)) useBasicSearch();
+  if (body.max_tool_calls && basicSearchModels.has(data.model)) applyBasicSearch();
   let response = await send();
   if (response.status === 400 && body.tool_choice && !signal.aborted) {
     void response.body?.cancel().catch(()=>{});
@@ -49,7 +49,7 @@ export async function requestCompletion(request, data, signal, stream = true) {
   }
   if (response.status !== 400 || !body.max_tool_calls || signal.aborted) return response;
   void response.body?.cancel().catch(()=>{});
-  useBasicSearch();
+  applyBasicSearch();
   const fallback = await send();
   if (fallback.ok) basicSearchModels.add(data.model);
   return fallback;
