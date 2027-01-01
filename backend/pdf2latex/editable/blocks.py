@@ -10,6 +10,7 @@ in by position. Nothing here positions by coordinate.
 from __future__ import annotations
 
 import re
+from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple
 
 from ..models import Drawing, ImageRef, PageExtract
@@ -18,6 +19,18 @@ from .model import (HFILL, Block, Box, Cell, Figure, Heading, Item, ListBlock, M
                     Run, Segment, Table, TLine, Zone)
 from .profile import (EditProfile, heading_candidate, is_upper, key_align, match_level, row_align, row_bold,
                       row_color, row_family, row_italic, row_mostly_bold)
+
+# Tight leading alone cannot distinguish fields or outline entries from wrapped prose.
+_FIELD = re.compile(r"^\s*[^\W\d_][\w /&().'-]{0,38}[:：](?!//)\s*\S")
+_SUBENTRY = re.compile(r"^\s*(?:\d+|[A-Z])(?:\.\d+)+[.)]?\s+\S")
+
+
+def _structured_lines(lines):
+    fields = [row for row in lines if _FIELD.match(row.text)]
+    if len(fields) >= 2 and max(r.x0 for r in fields) - min(r.x0 for r in fields) <= 4:
+        return True
+    return sum(bool(_SUBENTRY.match(row.text)) for row in lines) >= 2
+
 
 # Marker patterns for list items.
 _BULLET = re.compile(r"^\s*([•●○◦▪■□▶►➢➤✦✧✓✔❖◆◇*·‣⁃\-–—])\s+")
@@ -46,7 +59,11 @@ class _Placed:
         t = trims.get(img.file)
         self.src = img
         if t:
-            self.file, self.bbox = t[0], tuple(t[1])
+            self.file = t[0]
+            x, y, right, bottom = img.bbox
+            left_frac, top_frac, right_frac, bottom_frac = t[1]
+            self.bbox = (x + left_frac * (right - x), y + top_frac * (bottom - y),
+                         x + right_frac * (right - x), y + bottom_frac * (bottom - y))
             self.width_px, self.height_px = t[2]
         else:
             self.file, self.bbox = img.file, tuple(img.bbox)
@@ -433,13 +450,16 @@ class _Builder:
         # strip markers and build items
         items_out: List[Item] = []
         for rows, (label, _) in zip(item_rows, [(_row_marker(r[0])[0], None) for r in item_rows]):
-            body_row0 = rows[0]
+            # These rows also feed the source-word and geometry checks. Strip the
+            # marker only from the copy rendered by the list environment.
+            body_row0 = rows[0] = deepcopy(rows[0])
             mrun = next((r for r in body_row0.runs if r.text.strip()), None)
             label_color = mrun.color if mrun is not None else None
             bm = _row_marker(body_row0)
             _strip_marker(body_row0, bm[0] if bm else "")
             para = Para(page=page, bbox=body_row0.bbox, id=self.nid(), lines=rows,
-                        align="left", leading=leading, left=col_left, right=col_right)
+                        align="left", leading=leading, left=col_left, right=col_right,
+                        keep_source_lines=any(_SUBENTRY.match(r.text) for r in rows[1:]))
             items_out.append(Item(label=label, body=[para], label_color=label_color))
         consecutive = ordered and _is_consecutive(values, label_kind)
         lb = ListBlock(page=page, bbox=first.bbox, id=self.nid(), ordered=consecutive,
@@ -841,7 +861,7 @@ class _Builder:
         para = Para(page=page, bbox=(row0.x0, row0.top, row0.x1, lines[-1].bottom), id=self.nid(),
                     lines=lines, align=align, indent_l=indent_l if indent_l > 6 else 0.0,
                     first_indent=first_indent if first_indent > 4 else 0.0, leading=leading,
-                    left=col_left, right=col_right, keep_source_lines=starts_record and len(lines) > 1)
+                    left=col_left, right=col_right, keep_source_lines=(starts_record and len(lines) > 1) or _structured_lines(lines))
         return para, i
 
 
