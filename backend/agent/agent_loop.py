@@ -41,7 +41,7 @@ from .tools import TOOL_DEFINITIONS, EDIT_TOOLS, canonical_tool_name, execute_to
 from .context_builder import SMALL_DOC_LINES, ContextLedger, build_targeted_context
 from .diff_generator import compute_final_diff, compute_edit_items
 from .image_refs import available_images, new_unresolved_refs, reconcile_image_refs
-from .presentation_style import PRESENTATION_SPEC
+from .presentation_style import PRESENTATION_SPEC, design_brief
 
 logger = logging.getLogger("agent.agent_loop")
 
@@ -1694,6 +1694,10 @@ def stream_agent(
 
     is_broad_request = (any(kw in user_lower for kw in broad_keywords) or is_full_rewrite or is_expansion) and not is_compilation_fix_request
 
+    is_ppt = bool(re.search(r'\b(?:pptx?|presentations?|beamer|slides?|decks?)\b', user_lower))
+    if is_redesign_request and current_code.strip() and (is_ppt or "{beamer}" in current_code):
+        redesign_guidance += design_brief()
+
     # 6. Detect document creation / conversion requests
     creation_keywords = [
         "create", "make", "generate", "build", "compose", "prepare", "draft",
@@ -2131,13 +2135,12 @@ def stream_agent(
             )
     elif is_creation_request:
         # Determine archetype guidance
-        is_ppt = bool(re.search(r'\b(?:ppt|presentation|beamer|slides?|deck)\b', user_lower))
         is_rep = bool(re.search(r'\b(?:report|thesis|dissertation|seminar\s+report)\b', user_lower))
         is_pap = bool(re.search(r'\b(?:paper|research\s+paper|article|ieee|conference)\b', user_lower))
         is_res = bool(re.search(r'\b(?:resume|cv|curriculum\s+vitae)\b', user_lower))
 
         if is_ppt:
-            archetype_hint = PRESENTATION_SPEC
+            archetype_hint = PRESENTATION_SPEC + design_brief()
         elif is_rep:
             archetype_hint = (
                 "DOCUMENT TARGET: MULTI-CHAPTER SEMINAR / TECHNICAL REPORT\n"
