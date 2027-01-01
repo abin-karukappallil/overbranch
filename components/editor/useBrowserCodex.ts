@@ -20,8 +20,8 @@ function setupFailure(data:{busy?:boolean;stage?:string;relayState?:string;detai
   if (data.modelStatus === 403) return "ChatGPT denied access to the model list. Check your account’s Codex access and workspace permissions.";
   if (data.modelStatus === 429) return "ChatGPT is rate limiting model requests. Wait a moment before retrying.";
   if (data.modelStatus === 204) return "ChatGPT returned no selectable models for this account.";
-  if (data.relayState === "denied") return "The relay rejected the connection. Check your Overbranch session and allowed origin.";
-  if (data.relayState === "unavailable") return "The ChatGPT relay could not open. Check the WebSocket route /ws/codex-relay.";
+  if (data.relayState === "denied") return "FreeWisp rejected the connection. Try again later.";
+  if (data.relayState === "unavailable") return "Could not reach FreeWisp. Check your network and retry.";
   if (data.stage === "Restoring your saved session") return "Your saved ChatGPT session could not be restored. Sign in again.";
   if (data.modelStatus) return "Could not load ChatGPT models (HTTP " + data.modelStatus + "). Retry the connection.";
   const stage = data.stage || "Starting ChatGPT";
@@ -103,15 +103,6 @@ export function useBrowserCodex(user:string | undefined, backend:string, select:
         setStatus("starting");
         currentStage = data.label;
         setSetup(data);
-      } else if (data.type === "ticket") {
-        try {
-          const response = await authFetch(backend+"/api/codex/ticket",{method:"POST"});
-          if (!response.ok) throw new Error();
-          const {ticket} = await response.json();
-          instance.postMessage({type:"ticket",id:data.id,ticket});
-        } catch {
-          if (worker.current === instance) fail("Relay authorization failed. Check your Overbranch session.");
-        }
       } else if (data.type === "loginRetry") {
         clearTimeout(setupTimeout.current);
         setStatus("retryLogin");
@@ -160,7 +151,7 @@ export function useBrowserCodex(user:string | undefined, backend:string, select:
       }
     };
     const start = () => {
-      if (worker.current === instance) instance.postMessage({type:"connect",user,backend,resume,fresh});
+      if (worker.current === instance) instance.postMessage({type:"connect",user,resume,fresh});
     };
     if (clearing.current) void clearing.current.then(start);
     else start();
