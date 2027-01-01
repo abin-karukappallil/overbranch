@@ -6,10 +6,8 @@ import {hasSession, restore, save} from "./vault.mjs";
 let vm, request, user, generation, setupLabel;
 let relayState = "idle";
 const sessionModels = [];
-const sockets = new Map();
 const NativeSocket = self.WebSocket;
 
-// Wisp waits for the server's initial credit. Authenticate before that handshake.
 // This replacement is scoped to this dedicated worker, never the editor window.
 function configureRelay(endpoint) {
   self.WebSocket = class extends NativeSocket {
@@ -18,11 +16,7 @@ function configureRelay(endpoint) {
       super(url);
       relayState = "opening";
       this.addEventListener("message", () => { relayState = "connected"; }, {once:true});
-      const id = crypto.randomUUID();
-      sockets.set(id, this);
-      this.addEventListener("open", () => postMessage({type:"ticket", id}));
       this.addEventListener("close", event => {
-        sockets.delete(id);
         if (relayState === "opening") relayState = event.code === 1008 ? "denied" : "unavailable";
       });
     }
@@ -100,11 +94,10 @@ async function authorize() {
 
 async function connect(data) {
   user = data.user;
-  const relay = new URL("/ws/codex-relay", data.backend);
-  relay.protocol = relay.protocol === "https:" ? "wss:" : "ws:";
-  configureRelay(relay.href);
+  const relay = "wss://wisp.freewisp.org/";
+  configureRelay(relay);
   const resume = !data.fresh && (data.resume || await hasSession(user).catch(()=>false));
-  await boot(relay.href);
+  await boot(relay);
   if (resume) {
     setup(3, "Restoring your saved session");
     if (!await restore(user, vm, sessionModels)) throw new Error("Reconnect");
@@ -124,11 +117,7 @@ async function connect(data) {
 
 onmessage = async ({data}) => {
   try {
-    if (data.type === "ticket") {
-      const socket = sockets.get(data.id);
-      sockets.delete(data.id);
-      if (socket?.readyState === NativeSocket.OPEN) socket.send(data.ticket);
-    } else if (data.type === "retryLogin") {
+    if (data.type === "retryLogin") {
       retryLogin?.();
     } else if (data.type === "smoke") {
       await boot(null);

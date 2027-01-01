@@ -36,13 +36,16 @@ has no TeX mount and does not expose a host TCP listener.
 
 ## Routing
 
-Serve /browser-codex/ from the frontend origin. Route /ws/codex-relay with
-WebSocket upgrades and /api/codex/* and /api/agent/* to the same backend
-process. Disable response buffering and caching for agent streams. Set
-COLLAB_ALLOWED_ORIGINS to the exact frontend origin(s). Tickets and outstanding
-replies are process-local. Do not use a load-balanced deployment without shared
-state. Cloudflare can proxy WSS to this backend. No Cloudflare account,
-DNS records, tunnel or external Wisp server are provisioned by the build.
+Serve /browser-codex/ from the frontend origin. Route /api/codex/* and
+/api/agent/* to one backend process because outstanding replies are process-local.
+Disable buffering and caching for agent streams.
+
+The worker connects directly to wss://wisp.freewisp.org/ without an Overbranch
+ticket. Allow this address in any connect-src policy. The guest uses TLS and
+the worker permits only auth.openai.com and chatgpt.com on TCP port 443.
+FreeWisp can observe client IPs, destinations, timing and traffic volumes.
+See https://freewisp.org/ for usage rules and limits. Sessions expire after
+two hours or 2 GiB. Interrupted requests may need a retry.
 
 Before public distribution, review the provider's authorization for this use,
 asset licenses, applicable notices and your deployment's data handling.
@@ -55,8 +58,7 @@ asset licenses, applicable notices and your deployment's data handling.
     bash docker/browser-codex/device-test.sh
 
 Browser tests use Chromium (override CHROMIUM if needed). The device test
-starts an isolated loopback fixture on ports 43127 and 43128 with a simulated
-Overbranch user. It requests a real challenge through the relay, suppresses
+serves the app on loopback and requests a real challenge through FreeWisp, suppresses
 the code and terminates before approval. The separate device.mjs probe tests
 Unkernel's Node network backend. Neither probe submits a model request.
 
@@ -86,7 +88,7 @@ and remembers the compatible format for that model until disconnection.
 
 The editor collects citation links across agent steps for each reply. These
 links reflect returned citations and may omit pages visited during research.
-Support depends on the upstream model and account. The relay still only
+Support depends on the upstream model and account. The worker still only
 connects to the existing OpenAI hosts.
 
 Run `node --test docker/browser-codex/*.test.mjs` for offline protocol tests.

@@ -1,32 +1,13 @@
 import asyncio
 import json
-import ssl
 
 import pytest
 from fastapi import HTTPException
 
 from browser_inference import BrowserInference, deliver
 from cancellation import CancellationToken, LLMOperationCancelled
-from codex_relay import destination, client_hello
 from conftest import run_agent, final_buffer
 from providers.router import provider_router
-
-
-def test_relay_destination_and_tls():
-    assert destination(b"\x01\xbb\x01auth.openai.com") == "auth.openai.com"
-    for target in [b"\x01\xbb\x01127.0.0.1", b"\x01\xbb\x01example.org",
-                   b"\x02\xbb\x01chatgpt.com", b"\x01\x50\x00chatgpt.com"]:
-        with pytest.raises(ValueError):
-            destination(target)
-    outgoing = ssl.MemoryBIO()
-    tls = ssl.create_default_context().wrap_bio(ssl.MemoryBIO(), outgoing, server_hostname="chatgpt.com")
-    with pytest.raises(ssl.SSLWantReadError):
-        tls.do_handshake()
-    data = outgoing.read()
-    assert not client_hello(data[:16], "chatgpt.com")
-    assert client_hello(data, "chatgpt.com")
-    with pytest.raises(ValueError):
-        client_hello(data, "auth.openai.com")
 
 
 @pytest.mark.parametrize("mode", ["ask", "edit", "slides"])
@@ -98,29 +79,3 @@ async def test_cancel_browser():
     token.cancel()
     with pytest.raises(LLMOperationCancelled):
         await asyncio.wait_for(job, 2)
-
-
-def test_one_time_relay_ticket_and_origin(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from starlette.websockets import WebSocketDisconnect
-    from routes.collab_routes import router, get_current_user_or_guest
-    monkeypatch.setenv("ENABLE_CHATGPT_CONNECT", "true")
-    monkeypatch.setenv("COLLAB_ALLOWED_ORIGINS", "https://editor.example")
-    app = FastAPI()
-    app.include_router(router)
-    app.dependency_overrides[get_current_user_or_guest] = lambda: {"user_id": "alice"}
-    client = TestClient(app)
-    endpoint = "/api/codex/ticket"
-    headers = {"origin":"https://editor.example"}
-    assert client.post(endpoint, headers={"origin":"https://other.example"}).status_code == 403
-    ticket = client.post(endpoint, headers=headers).json()["ticket"]
-    with client.websocket_connect("/ws/codex-relay", headers=headers) as ws:
-        ws.send_text(ticket)
-        assert ws.receive_bytes()[0] == 3
-    with client.websocket_connect("/ws/codex-relay", headers=headers) as ws:
-        ws.send_text(ticket)
-        with pytest.raises(WebSocketDisconnect):
-            ws.receive_bytes()
-    app.dependency_overrides[get_current_user_or_guest] = lambda: {"user_id":"guest", "is_guest":True}
-    assert client.post(endpoint, headers=headers).status_code == 403

@@ -116,3 +116,14 @@ def test_generate_diagram_is_reachable_and_inserts(scripted_llm, stub_compiler):
     buf = final_buffer(events, DECK)
     assert "\\begin{tikzpicture}" in buf
     assert "shapes.geometric" in buf
+
+
+def test_repeated_topic_gets_distinct_designs(scripted_llm, stub_compiler):
+    directions = set()
+    for _ in range(4):
+        llm = scripted_llm([_done()])
+        run_agent("create a ppt about cyber threats", "")
+        message = _creation_message(llm)
+        direction = message.split("follow this deck direction: ")[1].split(" Adapt visuals")[0]
+        directions.add(direction)
+    assert len(directions) == 4

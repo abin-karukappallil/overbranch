@@ -4,6 +4,9 @@ The fixture remains available to existing callers and rendering tests. It is
 not injected into generation prompts or required for new presentations.
 """
 
+from itertools import cycle
+from random import sample
+
 # Preamble only (\documentclass … last \setbeamertemplate), no \begin{document}.
 STANDARD_PPT_PREAMBLE = r"""\documentclass[aspectratio=169]{beamer}
 \usetheme{default}
@@ -74,3 +77,27 @@ PRESENTATION_SPEC = (
 
 # Compatibility for callers importing the old guidance name.
 STANDARD_PPT_SPEC = PRESENTATION_SPEC
+
+# Rotate once per request, keeping the brief stable across tool calls and repairs.
+_DIRECTIONS = (
+    "Ivory paper, charcoal serif headlines and brick red accents. Open with a large left-aligned title and use editorial columns with pull quotes.",
+    "White canvas, forest green type and sage highlights. Pair a centered title with a simple line drawing of the subject. Use open, unboxed diagrams.",
+    "Deep plum canvas, cream type and peach accents. Use a dramatic stacked title, oversized figures and short captions with generous negative space.",
+    "Pale lavender background, black sans serif text and violet details. Use an asymmetric title, numbered section dividers and aligned comparison columns.",
+    "Warm stone background, dark brown text and ochre accents. Use a narrow title column beside a large subject illustration and horizontal timelines.",
+    "White background, black type and cobalt accents. Use a Swiss grid with a bold lower-left title, large section numbers and directly labelled charts.",
+    "Charcoal background, white lettering and lime accents. Use a typographic cover, monospaced labels and simple process diagrams with thin connectors.",
+    "Blush paper, burgundy headings and graphite body text. Use a centered serif title, fine borders and alternating full-width statements and paired examples.",
+)
+_rotation = cycle(sample(_DIRECTIONS, len(_DIRECTIONS)))
+
+
+def design_brief():
+    return (
+        "No fixed presentation design. For unspecified choices only, follow this deck direction: "
+        + next(_rotation)
+        + " Adapt visuals to the subject. User instructions, branding and named templates override this direction. "
+        "Avoid the navy background, cyan block headers and diagonal cover combination unless requested. "
+        "For redesigns change the existing composition as well as colours where permitted. "
+        "Only reorder, split or combine frames when the requested structure allows it.\n"
+    )
