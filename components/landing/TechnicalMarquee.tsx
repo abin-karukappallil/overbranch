@@ -3,8 +3,8 @@
 import React from "react";
 
 export function TechnicalMarquee() {
-  const row1Text = "ANTIGRAVITY FOR LATEX • UNLIMITED FAST COMPILATION • AGENTIC AI ASSISTANCE • ";
-  const row2Text = "UNLIMITED CO-AUTHORS • NO OVERLEAF LIMITS • 100% FREE & OPEN SOURCE • ";
+  const row1Text = "SYNCTEX • BEAMER SLIDES • PDF TO LATEX • ";
+  const row2Text = "REAL-TIME COLLABORATION • ZIP IMPORT & EXPORT • SELF-HOSTING • ";
 
   return (
     <section className="bg-black py-8 border-b-2 border-white/20 overflow-hidden select-none">

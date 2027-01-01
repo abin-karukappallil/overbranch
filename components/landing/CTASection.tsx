@@ -60,7 +60,7 @@ export function LandingCTA({ initialIsAuthenticated }: LandingCTAProps = {}) {
        
 
         <div className="font-mono text-xs sm:text-sm font-bold tracking-widest text-black/90 pt-6 uppercase">
-          ANTIGRAVITY FOR LATEX · FASTER THAN OVERLEAF · UNLIMITED CO-AUTHORS
+          BROWSER COMPILATION · CHATGPT CONNECT · REAL-TIME COLLABORATION
         </div>
       </div>
     </section>

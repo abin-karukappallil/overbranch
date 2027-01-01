@@ -126,6 +126,13 @@ onmessage = async ({data}) => {
       const denied = await vm.fetch("http://127.0.0.1:9879/v1/responses",{method:"POST",body:"{}"});
       const state = await request("/admin/auth/status");
       if (![401,403].includes(denied.status) || !state.ok || (await state.json()).status !== "idle") throw new Error();
+      // A syntactically valid request without a model must reach model validation.
+      // The guest has no network or credentials during this probe.
+      const probe = await request("/v1/responses", {
+        method:"POST", body:JSON.stringify({input:[{role:"user",content:"Test π"}]}),
+      });
+      if (probe.status !== 400 || (await probe.json()).error?.param !== "model")
+        throw new Error("Missing request body");
       postMessage({type:"passed"});
       vm.stop();
     } else if (data.type === "connect" && !vm) {

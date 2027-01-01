@@ -57,7 +57,7 @@ export const metadata: Metadata = {
     default: "OverBranch — 100% Free & Open-Source Agentic LaTeX Code Editor",
     template: "OverBranch | %s",
   },
-  description: "Agentic Ai Latex code editor. Futuristic Ai Agent for Latex.",
+  description: "Write LaTeX together, compile PDFs in your browser, and connect ChatGPT to review code snippets. Import ZIP projects or convert PDFs to LaTeX.",
   keywords: [
     "OverBranch",
     "AI Platform",
@@ -88,7 +88,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "OverBranch — 100% Free & Open-Source Agentic LaTeX Code Editor",
-    description: "Agentic AI LaTeX code editor. Futuristic AI Agent for LaTeX.",
+    description: "Write LaTeX together, compile PDFs in your browser, and connect ChatGPT to review code snippets. Import ZIP projects or convert PDFs to LaTeX.",
     url: "/",
     siteName: "OverBranch",
     locale: "en_US",
@@ -97,7 +97,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "OverBranch — Agentic LaTeX Code Editor",
-    description: "Agentic AI LaTeX code editor. Futuristic AI Agent for LaTeX.",
+    description: "Write LaTeX together, compile PDFs in your browser, and connect ChatGPT to review code snippets. Import ZIP projects or convert PDFs to LaTeX.",
   },
   icons: {
     icon: [

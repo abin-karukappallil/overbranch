@@ -1,102 +1,66 @@
-"use client";
-
-import React from "react";
-import { ArrowRight } from "lucide-react";
-
-interface FeatureRow {
-  index: string;
-  title: string;
-  tags: string[];
-}
-
-const features: FeatureRow[] = [
+const features = [
   {
-    index: "01",
-    title: "AGENTIC AI FOR LATEX",
-    tags: ["AGENTIC ASSISTANT", "DOCUMENT DRAFTING", "AUTO-FIX ERRORS", "ANTIGRAVITY IDE"],
+    title: "Compile in your browser",
+    description: "When available, choose Browser in the Compile menu to build a PDF on your device without a backend compiler. Download the TeX environment once, inspect the local build log, or switch back to Server when needed.",
   },
   {
-    index: "02",
-    title: "AI PDF TO LATEX CONVERTER",
-    tags: ["STATIC PDF TO CODE", "EQUATION OCR", "EMBEDDED FIGURES", "CLOSEST-MATCH LAYOUT"],
+    title: "Mention code snippets",
+    description: "Select LaTeX in the editor and choose @ Mention to attach those lines to your next message. Type @ in chat to include a whole project file, such as references.bib.",
   },
   {
-    index: "03",
-    title: "CURATED TEMPLATE VAULT",
-    tags: ["BEAMER DECKS", "IEEE & ACM PAPERS", "DEVELOPER CVS", "PHD THESES"],
+    title: "Connect ChatGPT",
+    description: "Where enabled, choose Connect ChatGPT in the model menu and sign in with a device code. Use your account for questions and edits, or turn on web search to see sources alongside replies.",
   },
   {
-    index: "04",
-    title: "BLAZING FAST COMPILATION",
-    tags: ["UNLIMITED COMPILES", "FASTER THAN OVERLEAF", "INSTANT PDF", "ZERO TIMEOUTS"],
+    title: "Use your own API keys",
+    description: "Add keys for the configured primary and fallback providers in API settings. Your browser saves the keys for future chat requests.",
   },
   {
-    index: "05",
-    title: "UNLIMITED COLLABORATION",
-    tags: ["UNLIMITED CO-AUTHORS", "REALTIME CO-AUTHORING", "NO TEAM LIMITS", "PROJECT SHARING"],
+    title: "Review AI edits",
+    description: "Ask for an explanation or let the assistant edit your document. Compare changes inline, accept or reject individual edits, and revert or reapply changes from chat history.",
   },
   {
-    index: "06",
-    title: "100% FREE & OPEN SOURCE",
-    tags: ["NO SUBSCRIPTIONS", "SELF-HOSTABLE", "TRANSPARENT CODE", "NO PAYWALLS"],
+    title: "Navigate with SyncTeX",
+    description: "Jump from a line of LaTeX to its place in the PDF, or go from the preview back to the source. Use the compiler log to track down errors.",
   },
   {
-    index: "07",
-    title: "RESEARCHER & STUDENT FIRST",
-    tags: ["PRIVATE DATA", "LOCAL MODELS", "GIT COLLABORATION", "YOUR SERVER"],
+    title: "Write together",
+    description: "Invite co-authors to edit in real time or give a reviewer view-only access. Find shared projects alongside your own in the dashboard.",
+  },
+  {
+    title: "Bring existing work",
+    description: "Import a ZIP with source files and figures, or convert a PDF into an editable LaTeX project. Export one project or download all your projects together.",
+  },
+  {
+    title: "Build a slide deck",
+    description: "Start with a Beamer template or ask the assistant to draft slides. Specify the slide count, colours and layout, then refine individual frames in the editor.",
+  },
+  {
+    title: "Host it yourself",
+    description: "Run the open-source editor on your own infrastructure with Docker. Configure the compilation server and choose which AI integrations to enable.",
   },
 ];
 
 export function LandingFeatures() {
   return (
-    <section id="features" className="bg-black text-white py-24 border-b-2 border-white/20 select-none">
-      <div className="max-w-7xl mx-auto px-4 sm:px-8 mb-12">
-        <div className="font-mono text-xs sm:text-sm font-bold text-[#00CC68] tracking-widest uppercase mb-2">
-          SYSTEM CORE FEATURES
-        </div>
-        <h2 className="font-archivo font-black uppercase text-3xl sm:text-5xl text-white tracking-tight">
-          BUILT FOR ABSOLUTE CONTROL.
+    <section id="features" aria-labelledby="features-title" className="bg-black text-white py-16 sm:py-24 border-b-2 border-white/20">
+      <div className="max-w-6xl mx-auto px-4 sm:px-8">
+        <h2 id="features-title" className="font-mono text-sm font-bold text-[#00CC68] tracking-widest uppercase mb-8">
+          02 // Editor features
         </h2>
-      </div>
-
-      {/* Feature Service List Rows */}
-      <div className="divide-y-2 divide-white/10 border-y-2 border-white/10">
-        {features.map((feature) => (
-          <div
-            key={feature.index}
-            className="group px-4 sm:px-8 lg:px-16 py-8 hover:bg-white/5 transition-colors duration-150 ease-out cursor-pointer"
-          >
-            <div className="max-w-7xl mx-auto flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
-              {/* Index & Title */}
-              <div className="flex items-center gap-6 group-hover:translate-x-4 transition-transform duration-150 ease-out">
-                <span className="font-mono text-base sm:text-xl font-bold text-[#00CC68]">
-                  {feature.index}
-                </span>
-                <h3 className="font-archivo font-black uppercase text-2xl sm:text-4xl lg:text-5xl text-white tracking-[-0.03em]">
-                  {feature.title}
-                </h3>
-              </div>
-
-              {/* Tags & Arrow */}
-              <div className="flex items-center justify-between w-full lg:w-auto gap-6 pt-2 lg:pt-0">
-                <div className="flex flex-wrap gap-2">
-                  {feature.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="font-mono text-[10px] sm:text-xs font-bold uppercase tracking-wider bg-white/10 px-2.5 py-1 text-zinc-300 group-hover:text-white group-hover:bg-white/20 transition-colors"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-
-                <div className="text-[#00CC68] group-hover:rotate-45 transition-transform duration-150 ease-out shrink-0">
-                  <ArrowRight className="w-8 h-8 sm:w-10 sm:h-10 stroke-[2.5]" />
-                </div>
-              </div>
-            </div>
-          </div>
-        ))}
+        <ol className="divide-y divide-white/20 border-y border-white/20">
+          {features.map(({ title, description }, index) => (
+            <li key={title} className="grid grid-cols-[2rem_1fr] lg:grid-cols-[3rem_1fr_1.1fr] gap-x-3 lg:gap-x-6 gap-y-3 py-7 lg:items-center">
+              <span aria-hidden="true" className="font-mono text-[#00CC68] font-bold pt-1 lg:pt-0">
+                {String(index + 1).padStart(2, "0")}
+              </span>
+              <h3 className="font-archivo uppercase text-2xl sm:text-3xl tracking-tight leading-tight text-balance">
+                {title}
+              </h3>
+              <p className="col-start-2 lg:col-start-3 text-base leading-7 text-zinc-300">{description}</p>
+            </li>
+          ))}
+        </ol>
       </div>
     </section>
   );

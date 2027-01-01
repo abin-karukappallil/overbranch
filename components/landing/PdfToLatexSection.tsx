@@ -36,7 +36,7 @@ export function LandingPdfToLatex({ initialIsAuthenticated }: LandingPdfToLatexP
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
           <div className="space-y-3 max-w-3xl">
             <div className="inline-flex items-center gap-2 font-mono text-xs sm:text-sm font-bold text-[#00CC68] tracking-widest uppercase">
-              <span>02 // PDF TO LATEX CODE</span>
+              <span>03 // PDF TO LATEX CODE</span>
               <span className="text-[10px] px-2 py-0.5 rounded bg-[#00CC68]/20 border border-[#00CC68]/40 text-[#00CC68] font-bold">
                 BETA FEATURE
               </span>

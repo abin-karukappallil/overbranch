@@ -4,12 +4,12 @@ import React from "react";
 
 export function LandingIntroduction() {
   const tags = [
-    "AGENTIC LATEX",
-    "FASTER THAN OVERLEAF",
-    "UNLIMITED COMPILATION",
-    "AGENTIC AI ASSISTANCE",
-    "UNLIMITED CO-AUTHORS",
-    "100% OPEN SOURCE",
+    "BROWSER COMPILATION",
+    "CHATGPT CONNECT",
+    "@FILE MENTIONS",
+    "INLINE REVIEW",
+    "SYNCTEX",
+    "REAL-TIME EDITING",
   ];
 
   return (
@@ -25,14 +25,14 @@ export function LandingIntroduction() {
 
         {/* Large Headline */}
         <h2 className="font-archivo font-black uppercase text-4xl sm:text-6xl lg:text-8xl tracking-[-0.04em] leading-[0.88] text-white max-w-5xl">
-          THE ANTIGRAVITY FOR LATEX.
+          FROM SOURCE TO PDF.
         </h2>
 
         {/* Asymmetric Split Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pt-4">
           <div className="lg:col-span-8 space-y-4">
             <p className="font-sans text-lg sm:text-2xl text-zinc-300 leading-relaxed max-w-3xl">
-              OverBranch (Beta) is a 100% free and open-source agentic LaTeX code editor — like Antigravity for LaTeX. Built for students and scientific authors, it delivers unlimited, lightning-fast compilation compared to Overleaf, agentic AI assistance to prepare LaTeX documents, and real-time collaboration with unlimited co-authors per project.
+              OverBranch is a free, open-source LaTeX editor for papers, reports and presentations. Write alongside co-authors, ask AI about a selected passage and see the result in a live PDF preview.
             </p>
             <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-zinc-400 flex items-center gap-2 flex-wrap">
               <span className="text-[#00CC68] font-bold">Beta Note:</span>
@@ -51,11 +51,14 @@ export function LandingIntroduction() {
           <div className="lg:col-span-4 flex flex-col justify-end">
             <div className="p-6 bg-white/5 border-2 border-white/20 space-y-3">
               <div className="font-mono text-xs text-[#00CC68] uppercase font-bold tracking-widest">
-                ZERO RESTRICTIONS
+                Example · @ Mention
               </div>
-              <div className="font-archivo text-xl font-bold uppercase text-white">
-                UNLIMITED COMPILATION & CO-AUTHORS
-              </div>
+              <pre className="overflow-x-auto text-sm text-white"><code>{String.raw`\begin{equation}
+  E = mc^2
+\end{equation}`}</code></pre>
+              <p className="text-zinc-300 leading-relaxed">
+                “Label this equation and reference it in the next paragraph.”
+              </p>
             </div>
           </div>
         </div>

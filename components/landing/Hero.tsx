@@ -33,7 +33,7 @@ export function LandingHero({ initialIsAuthenticated }: LandingHeroProps = {}) {
         </h2>
 
         <p className="font-mono text-xs sm:text-base lg:text-lg font-bold uppercase tracking-tight text-black max-w-4xl mt-4 px-2 leading-relaxed">
-          LIKE ANTIGRAVITY FOR LATEX • UNLIMITED FAST COMPILATION VS OVERLEAF • AGENTIC AI & UNLIMITED CO-AUTHORS
+          COMPILE IN YOUR BROWSER • CONNECT CHATGPT • WRITE WITH CO-AUTHORS
         </p>
 
      
@@ -80,15 +80,15 @@ export function LandingHero({ initialIsAuthenticated }: LandingHeroProps = {}) {
           {/* Left Metadata */}
           <div className="text-center md:text-left">
             <span className="text-2xl sm:text-4xl font-archivo font-black tracking-tighter block text-black">
-              Fully Free and Fast
+              Free and open source
             </span>
           </div>
 
           {/* Right Metadata */}
           <div className="text-center md:text-right space-y-1 text-black/90">
-            <div>FASTER THAN OVERLEAF</div>
+            <div>LIVE PDF PREVIEW</div>
             <div>UNLIMITED CO-AUTHORS</div>
-            <div>AGENTIC AI ASSISTANT</div>
+            <div>@ MENTION CODE SNIPPETS</div>
           </div>
         </div>
       </div>

@@ -3,8 +3,8 @@
 import React from "react";
 
 export function BrandMarquee() {
-  const row1Text = "100% FREE • LIKE ANTIGRAVITY FOR LATEX • BLAZING FAST COMPILATION • ";
-  const row2Text = "AGENTIC AI ASSISTANCE • FASTER THAN OVERLEAF • UNLIMITED CO-AUTHORS • ";
+  const row1Text = "OPEN-SOURCE LATEX • BROWSER COMPILATION • LIVE PDF PREVIEW • ";
+  const row2Text = "CONNECT CHATGPT • @ MENTION CODE SNIPPETS • INLINE EDIT REVIEW • ";
 
   return (
     <section className="bg-black py-8 border-b-2 border-black overflow-hidden select-none">

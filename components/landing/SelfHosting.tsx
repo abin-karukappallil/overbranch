@@ -22,13 +22,13 @@ export function LandingSelfHosting() {
         {/* Header */}
         <div className="space-y-4 max-w-4xl">
           <span className="font-mono text-xs sm:text-sm font-bold tracking-widest text-black uppercase block">
-            04 // YOUR INFRASTRUCTURE
+            05 // YOUR INFRASTRUCTURE
           </span>
           <h2 className="font-archivo font-black uppercase text-5xl sm:text-7xl lg:text-9xl tracking-[-0.04em] leading-[0.88] text-black">
             RUN IT YOUR WAY.
           </h2>
           <p className="font-sans text-xl sm:text-2xl text-black font-semibold max-w-3xl leading-relaxed">
-            Deploy your own high-performance LaTeX compilation server and agentic AI workspace. Enjoy zero compilation timeouts, zero file limits, and unlimited co-authors.
+            Run OverBranch with Docker on your own server. Set compilation limits for your team and configure AI providers for your workspace.
           </p>
         </div>
 
@@ -69,7 +69,7 @@ export function LandingSelfHosting() {
             </button>
           </div>
 
-          <pre className="font-mono text-sm sm:text-lg lg:text-xl text-green-400 font-bold leading-relaxed overflow-x-auto">
+          <pre className="font-mono text-sm sm:text-lg lg:text-xl text-green-400 font-bold leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
             <code>{commandText}</code>
           </pre>
         </div>

@@ -1,4 +1,4 @@
-import {chromium} from "playwright";
+import {chromium, firefox} from "playwright";
 import {createServer} from "node:http";
 import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
@@ -51,7 +51,8 @@ const server = createServer(async ({url},res)=>{
     res.end(bytes);
   } catch { res.writeHead(404).end(); }
 });
-const browser = await chromium.launch({executablePath:process.env.CHROMIUM || "/usr/bin/chromium"});
+const engine = process.env.BROWSER === "firefox" ? firefox : chromium;
+const browser = engine === firefox ? await firefox.launch() : await chromium.launch({executablePath:process.env.CHROMIUM || "/usr/bin/chromium"});
 try {
   await new Promise(resolve=>server.listen(process.env.DEVICE_TEST ? 43127 : 0,"127.0.0.1",resolve));
   const page = await browser.newPage();
@@ -165,7 +166,7 @@ try {
       worker.postMessage(device ? {type:"connect",user:"test"} : {type:"smoke"});
     }), Boolean(process.env.DEVICE_TEST));
     assert.equal(result,process.env.DEVICE_TEST ? "verify" : "passed");
-    console.log("Chromium worker smoke passed");
+    console.log(engine.name()+" worker smoke passed");
   }
 } finally {
   server.close();

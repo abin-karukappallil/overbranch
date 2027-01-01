@@ -54,10 +54,17 @@ asset licenses, applicable notices and your deployment's data handling.
 
     node docker/browser-codex/smoke.mjs
     node docker/browser-codex/browser.mjs
+    BROWSER=firefox node docker/browser-codex/browser.mjs
     backend/.venv/bin/python -m pytest backend/tests/test_browser_codex.py
     bash docker/browser-codex/device-test.sh
 
-Browser tests use Chromium (override CHROMIUM if needed). The device test
+Browser tests default to Chromium (override CHROMIUM if needed). Install
+Playwright Firefox with `npx playwright install firefox` and set BROWSER=firefox
+for either browser test. The offline smoke test posts JSON without a model and
+checks that the guest reaches model validation. This catches missing POST bodies
+on Firefox. Repackage the runtime after changing package.sh.
+
+The device test
 serves the app on loopback and requests a real challenge through FreeWisp, suppresses
 the code and terminates before approval. The separate device.mjs probe tests
 Unkernel's Node network backend. Neither probe submits a model request.

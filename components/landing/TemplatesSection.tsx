@@ -114,7 +114,7 @@ export function LandingTemplates() {
           <div className="space-y-3 max-w-3xl">
             <div className="inline-flex items-center gap-2 font-mono text-xs sm:text-sm font-bold text-[#00CC68] tracking-widest uppercase">
            
-              <span>03 // PRE-CONFIGURED LATEX TEMPLATES</span>
+              <span>04 // PRE-CONFIGURED LATEX TEMPLATES</span>
             </div>
             <h2 className="font-archivo font-black uppercase text-3xl sm:text-5xl lg:text-7xl text-white tracking-[-0.04em] leading-[0.92]">
               QUICKSTART TEMPLATES.
