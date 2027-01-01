@@ -965,6 +965,78 @@ def page_image_body(ctx: RebuildCtx, n: int) -> str:
     return fallback_body(_fallback_png(ctx, n))
 
 
+def _local_body(layout: Optional[PageLayout], assets=()) -> str:
+    from ..editable.emit import _tex
+    if not layout:
+        return ""
+    parts = []
+    positioned = []
+
+    def place(content, box, graphic=False, size=10):
+        if not box or box[2] <= box[0] or box[3] <= box[1]:
+            return
+        x, y, right, bottom = box
+        w, h = right - x, bottom - y
+        if graphic:
+            content = rf"\includegraphics[width={w:.2f}bp,height={h:.2f}bp]{{{content}}}"
+        else:
+            size = max(1, float(size or 10))
+            content = (rf"\begin{{minipage}}{{{w:.2f}bp}}\raggedright"
+                       rf"\fontsize{{{size:.2f}bp}}{{{size*1.2:.2f}bp}}\selectfont "
+                       + content + r"\end{minipage}")
+            content = rf"\resizebox*{{{w:.2f}bp}}{{{h:.2f}bp}}{{{content}}}"
+        positioned.append(rf"\put({x:.2f}bp,{-bottom:.2f}bp){{\raisebox{{\depth}}{{{content}}}}}")
+
+    for asset in assets:
+        if asset.kind in ("image", "vector", "math", "background"):
+            place(asset.filename, asset.bbox, graphic=True)
+    anchor = bool(positioned)
+
+    def add(content, item):
+        if anchor and item.get("bbox"):
+            place(content, item["bbox"], size=(item.get("font") or {}).get("size"))
+        else:
+            parts.append(content)
+
+    for block in layout.blocks:
+        text = _tex(str(block.get("text") or "").strip())
+        if not text:
+            continue
+        if block.get("role") in ("heading", "title"):
+            text = r"\textbf{" + text + "}"
+        elif block.get("role") == "list_item" and block.get("marker"):
+            text = _tex(str(block["marker"])) + " " + text
+        add(text, block)
+    for table in layout.tables:
+        rows = table.get("rows") or []
+        width = max((len(row) for row in rows), default=0)
+        if width:
+            lines = [" & ".join(_tex(str(cell if cell is not None else "")) for cell in row) for row in rows]
+            add(r"\begin{tabular}{" + "l" * width + "}\n" +
+                         " \\\\\n".join(lines) + r"\end{tabular}", table)
+    flow = r"\raggedright " + "\n\n".join(parts) if parts else ""
+    if positioned:
+        return ("\\thispagestyle{empty}%\n\\AddToHookNext{shipout/background}{%\n"
+                + "%\n".join(positioned) + "%\n}%\n" + (flow or r"\null"))
+    return flow
+
+
+async def _recover_text(ctx, n, pr, allowed):
+    """Try a measured, editable reconstruction before embedding a raster page."""
+    assets = ctx.manifest.for_page(n)
+    body = _local_body(_layout(ctx, n), assets)
+    if not body:
+        return None
+    allowed.update(asset.filename for asset in assets)
+    attempt = await _compile_repair(ctx, n, body, "local", pr, allowed, allow_llm=False)
+    if not attempt.ok:
+        return None
+    attempt.measure = await measure(ctx, n, attempt.body, attempt.outcome.pdf_path)
+    if attempt.measure and attempt.measure.coverage >= get_settings().coverage_target:
+        return attempt
+    return None
+
+
 async def _image_fallback(ctx: RebuildCtx, n: int, pr: PageResult, allowed: Set[str]) -> Optional[_Attempt]:
     try:
         rel = await asyncio.to_thread(_fallback_png, ctx, n)
@@ -986,8 +1058,15 @@ async def _image_fallback(ctx: RebuildCtx, n: int, pr: PageResult, allowed: Set[
 
 async def image_fallback_page(ctx: RebuildCtx, n: int, reason: str, *,
                               warnings: Sequence[str] = ()) -> PageResult:
-    """The result for a page the model could not produce at all: its image, or status "failed"."""
+    """Recover local text first, then use the source image as a last resort."""
     pr = PageResult(number=n, warnings=[*warnings, reason])
+    recovered = await _recover_text(ctx, n, pr, set())
+    if recovered:
+        pr.warnings.append("Recovered editable text locally. Check figures, equations and tables.")
+        _apply(pr, recovered)
+        pr.low_confidence = ["local text recovery"]
+        pr.status = "done"
+        return pr
     fb = await _image_fallback(ctx, n, pr, set())
     if fb is None:
         pr.status = "failed"
@@ -1010,7 +1089,7 @@ def source_tokens(ctx: RebuildCtx, n: int) -> List[str]:
 
 def _passes(m: Measure) -> bool:
     return (m.value >= get_rebuild_settings().page_pass_score and m.coverage >= get_settings().coverage_target
-            and not m.overflow)
+            and not m.overflow and not m.figures)
 
 
 async def _png_of(pdf_path: Path, dpi: int) -> bytes:
@@ -1137,7 +1216,10 @@ async def refine_page(ctx: RebuildCtx, n: int, body: str, *,
             if cand.measure is None:
                 break
             gain = cand.measure.rank - best.measure.rank
-            if gain > 0:
+            if cand.measure.coverage < min(best.measure.coverage, get_settings().coverage_target):
+                pr.warnings.append("Correction scored lower on text coverage. Kept the previous version")
+                break
+            if gain > 0 or (gain == 0 and len(cand.measure.figures) < len(best.measure.figures)):
                 best = cand
             else:
                 pr.warnings.append(f"round {k}: the correction scored lower ({cand.measure.value:.3f} vs "
@@ -1147,6 +1229,13 @@ async def refine_page(ctx: RebuildCtx, n: int, body: str, *,
 
         cfg = get_settings()
         if best is None or (best.measure.value < cfg.visual_floor and best.measure.coverage < cfg.coverage_target):
+            recovered = await _recover_text(ctx, n, pr, allowed)
+            if recovered:
+                pr.warnings.append("Recovered editable text locally. Check figures, equations and tables.")
+                _apply(pr, recovered)
+                pr.low_confidence = ["local text recovery"]
+                status("done")
+                return pr
             fb = await _image_fallback(ctx, n, pr, allowed)
             if fb is not None:
                 _apply(pr, fb)
@@ -1160,8 +1249,20 @@ async def refine_page(ctx: RebuildCtx, n: int, body: str, *,
                 pr.low_confidence = _reasons(ctx, n, pr, exhausted)
                 status("failed")
                 return pr
+        if best.measure.figures and _layout(ctx, n):
+            # Compare a coordinate-based reconstruction against the best flowing draft.
+            anchored = await _recover_text(ctx, n, pr, allowed)
+            if (anchored and not anchored.measure.figures and not anchored.measure.overflow
+                    and anchored.measure.coverage >= best.measure.coverage
+                    and anchored.measure.rank >= best.measure.rank):
+                best = anchored
+                pr.warnings.append("Used source coordinates to restore figure placement.")
+        if best.measure.figures:
+            pr.warnings[:0] = best.measure.figures[:3]
         _apply(pr, best)
         pr.low_confidence = _reasons(ctx, n, pr, exhausted)
+        if best.measure.figures:
+            pr.low_confidence.append("figures")
         status("done")
         return pr
     except asyncio.CancelledError:
