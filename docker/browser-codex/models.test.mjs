@@ -39,9 +39,9 @@ test("auth, permission, empty list and quota errors cannot claim cached access",
   }
 });
 
-test("prefer Luna High after sign-in and only select available models",()=>{
+test("prefer standard Luna after sign-in and only select available models",()=>{
   const other = "gpt-6-luna-medium";
-  assert.equal(defaultChatGPTModel([other,"gpt-6-luna","gpt-6-luna-high"]),"gpt-6-luna-high");
+  assert.equal(defaultChatGPTModel([other,"gpt-6-luna","gpt-6-luna-high"]),"gpt-6-luna");
   assert.equal(defaultChatGPTModel([other,"luna-high"]),"luna-high");
   assert.equal(defaultChatGPTModel([other,"gpt-6-luna"]),"gpt-6-luna");
   assert.equal(defaultChatGPTModel([other]),other);

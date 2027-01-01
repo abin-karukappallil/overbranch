@@ -7,6 +7,7 @@ export async function generate(request, data, signal, progress) {
   const started = performance.now();
   for (const stream of [true,false]) {
     if (signal.aborted) return {status:499};
+    const canRetry = () => stream && !signal.aborted && performance.now()-started < 480_000;
     const attempt = new AbortController();
     const combined = AbortSignal.any([signal,attempt.signal]);
     const idle = idleWatchdog(attempt);
@@ -16,6 +17,7 @@ export async function generate(request, data, signal, progress) {
       const response = await requestCompletion(request,data,combined,stream);
       if (!response.ok) {
         void response.body?.cancel().catch(()=>{});
+        if (canRetry() && [502,503,504].includes(response.status)) continue;
         return {status:response.status};
       }
       idle.reset();
@@ -41,9 +43,10 @@ export async function generate(request, data, signal, progress) {
       if (signal.aborted) return {status:499};
       const timeout = attempt.signal.aborted || error.name === "TimeoutError";
       const interrupted = timeout || error.message === "Interrupted stream" ||
-        error.message === "Missing response.completed" || error.name === "TypeError";
+        error.message === "Missing response.completed" || error.name === "TypeError" ||
+        error.name === "SyntaxError" || error.message === "Missing completion";
       // Keep both attempts within the editor's original ten-minute budget.
-      if (stream && received && interrupted && performance.now()-started < 480_000) continue;
+      if (canRetry() && interrupted) continue;
       return {status:timeout ? (stream && !received ? 408 : 524) : 502};
     } finally {
       idle.stop();

@@ -7,6 +7,8 @@ import {defaultChatGPTModel} from "../../public/browser-codex/models.mjs";
 import {forget, hasSession} from "../../public/browser-codex/vault.mjs";
 
 type Status = "offline" | "starting" | "verify" | "retryLogin" | "ready" | "failed";
+const browserHint = "To connect ChatGPT, open Overbranch in the latest version of Chrome, Edge, or another Chromium-based browser.";
+const runtimeFailure = "ChatGPT couldn’t start in this browser. " + browserHint;
 const initialSetup = {step:1, label:"Preparing this browser", loaded:0, total:0};
 type Challenge = {code:string; url:string};
 export type SearchResult = {searched:boolean; sources:{url:string;title:string}[]};
@@ -26,6 +28,7 @@ function setupFailure(data:{busy?:boolean;stage?:string;relayState?:string;detai
   if (data.detail === "Missing runtime") return stage + " failed. The browser runtime files are missing or unavailable.";
   if (data.stage === "Requesting an OpenAI sign-in code" && data.relayState === "connected")
     return "The relay connected, but Codex could not get an OpenAI sign-in code. Retry in a moment.";
+  if (stage === "Loading the browser runtime" || stage === "Starting Linux in this browser") return runtimeFailure;
   return stage + " failed" + (data.detail ? " ("+data.detail+")" : "") + ". Please retry.";
 }
 
@@ -68,18 +71,28 @@ export function useBrowserCodex(user:string | undefined, backend:string, select:
       setChallenge(undefined);
       toast.error(message);
     }
-    if (!window.isSecureContext || !navigator.locks) {
-      fail("ChatGPT needs HTTPS or localhost and a browser with Web Locks.");
+    if (!window.isSecureContext) {
+      fail("Open Overbranch over HTTPS or on localhost to connect ChatGPT.");
       return;
     }
-    const instance = new Worker("/browser-codex/worker.mjs",{type:"module"});
+    if (!navigator.locks || typeof Worker === "undefined" || typeof WebAssembly === "undefined" || !crypto.randomUUID) {
+      fail("This browser lacks a feature ChatGPT needs. " + browserHint);
+      return;
+    }
+    let instance: Worker;
+    try {
+      instance = new Worker("/browser-codex/worker.mjs",{type:"module"});
+    } catch {
+      fail(runtimeFailure);
+      return;
+    }
     worker.current = instance;
     let currentStage = initialSetup.label;
     const expired = () => {
       if (instance === worker.current) fail(currentStage + " timed out. Please retry.");
     };
     setupTimeout.current = setTimeout(expired,180000);
-    instance.onerror = () => fail("Unable to start the browser runtime.");
+    instance.onerror = () => fail(runtimeFailure);
     instance.onmessage = async ({data})=>{
       if (instance !== worker.current) return;
       if (data.type === "setup") {
@@ -235,6 +248,8 @@ export function useBrowserCodex(user:string | undefined, backend:string, select:
           429:"Codex usage limit reached. Try again later.",
           408:"No data from ChatGPT for 3 minutes. Please retry.",
           524:"ChatGPT did not finish the reply after retrying. Try a smaller edit.",
+          502:"ChatGPT couldn’t finish the reply. Try a smaller request or reconnect ChatGPT.",
+          503:"The ChatGPT connection is unavailable. Reconnect in settings and try again.",
           504:"ChatGPT timed out. Try again or split the task into smaller steps.",
         };
         reject(new Error(errors[code || 0] || "ChatGPT did not return a complete reply. Please retry."));

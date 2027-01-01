@@ -7,9 +7,10 @@ test("web search is opt-in and does not change the original request",()=>{
   const payload = {instructions:"Edit",input:[{role:"user",content:"Find a paper"}]};
   const defaults = modelRequest("test",payload);
   assert.equal(defaults.tools,undefined);
-  assert.equal(defaults.reasoning.effort,"high");
+  assert.equal(defaults.reasoning.effort,"low");
+  assert.equal(modelRequest("luna-high",payload).reasoning.effort,"high");
   const enabled = modelRequest("test",payload,undefined,true);
-  assert.equal(enabled.reasoning.effort,"high");
+  assert.equal(enabled.reasoning.effort,"low");
   assert.deepEqual(enabled.tools,[{type:"web_search",external_web_access:true,search_context_size:"low"}]);
   assert.equal(enabled.max_tool_calls,1);
   assert.equal(enabled.store,false);
@@ -125,5 +126,17 @@ test("web search off omits the tool on every step and buffered retry",async()=>{
     assert.equal(body.max_tool_calls,undefined);
     assert.deepEqual(body.input,[]);
     assert.match(body.instructions,/Web search is disabled/);
+  }
+});
+
+test("the outgoing request honors effort on streaming and buffered attempts",async()=>{
+  for (const effort of ["low","medium","high","xhigh"]) {
+    for (const stream of [true,false]) {
+      const request=async(_,init)=>{
+        assert.equal(JSON.parse(init.body).reasoning.effort,effort);
+        return new Response();
+      };
+      await requestCompletion(request,{model:"luna-"+effort,payload:{input:[]}},new AbortController().signal,stream);
+    }
   }
 });

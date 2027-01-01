@@ -43,7 +43,7 @@ export async function readCompletion(response, onProgress, observe = () => {}, a
     deadline = setTimeout(() => {
       stalled = true;
       cancel();
-    }, 120_000);
+    }, 45_000);
   }
   try {
     while (true) {
@@ -51,8 +51,9 @@ export async function readCompletion(response, onProgress, observe = () => {}, a
       signal?.throwIfAborted();
       if (stalled) throw new DOMException("Reply stopped growing", "TimeoutError");
       if (value) activity();
-      buffer += done ? "\n" : value;
-      const lines = buffer.split("\n");
+      // Split only the incoming chunk. Large terminal events span many reads.
+      const lines = (done ? "\n" : value).split("\n");
+      lines[0] = buffer + lines[0];
       buffer = lines.pop();
       for (const line of lines) {
         if (!line.startsWith("data:")) continue;

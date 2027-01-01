@@ -1,5 +1,6 @@
 export function defaultChatGPTModel(ids) {
-  return ids.find(id => id === "gpt-6-luna-high")
+  return ids.find(id => id === "gpt-6-luna")
+    ?? ids.find(id => id === "gpt-6-luna-high")
     ?? ids.find(id => /(^|-)luna-high$/i.test(id))
     ?? ids.find(id => /(^|-)luna$/i.test(id))
     ?? ids[0];
