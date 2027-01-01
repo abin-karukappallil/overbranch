@@ -433,6 +433,7 @@ class EditDoc:
     page_count: int = 0
     title: str = ""
     warnings: List[str] = field(default_factory=list)
+    measured_pages: Dict[int, str] = field(default_factory=dict)
     page_fit: Dict[int, Dict] = field(default_factory=dict)   # source page → fit state (pagefit)
 
 
