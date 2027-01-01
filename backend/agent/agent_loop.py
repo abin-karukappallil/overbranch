@@ -1723,6 +1723,13 @@ def stream_agent(
         and not is_compilation_fix_request
     )
 
+    empty_write_hint = (
+        'The file is empty. Write the requested LaTeX now using this JSON shape, replacing '
+        'the placeholder with the complete source: '
+        '{"tool_call":{"name":"replace_text","arguments":{"old_str":"","new_str":"COMPLETE LATEX SOURCE"}}}. '
+        'Do not claim completion until the editor confirms the write.'
+    )
+
     # Resolve context strategy based on document analysis + scope + model
     context_decision = resolve_context_strategy(
         analysis=doc_analysis,
@@ -2183,6 +2190,7 @@ def stream_agent(
             f"{redesign_guidance}\n\n"
             "CREATION INSTRUCTIONS:\n"
             f"{creation_step_1}"
+            f"{empty_write_hint if not current_code.strip() else ''}\n"
             "2. Generate the complete, publication-grade LaTeX code from `\\documentclass` to `\\end{document}`.\n"
             "3. Use `replace_text` to write the newly created document into the workspace.\n"
             "   Follow the requested length, chapter count and slide count over any defaults. "
@@ -2994,6 +3002,19 @@ def stream_agent(
             })
             continue
 
+        # Older clients may return source directly. Only initialize a blank file
+        # this way, through the same validated tool and compile gate as normal edits.
+        if (mode == "edit" and not parsed.get("tool_call") and not parsed.get("tool_calls")
+                and ("proposed_chunk" in parsed or "proposed_code" in parsed)):
+            source = parsed.get("proposed_code") or parsed.get("proposed_chunk")
+            if (is_creation_request and not workspace.get_buffer().strip()
+                    and isinstance(source, str) and source.lstrip().startswith(r"\documentclass")
+                    and r"\begin{document}" in source and source.rstrip().endswith(r"\end{document}")):
+                parsed = {"tool_call": {"name": "replace_text", "arguments": {"old_str": "", "new_str": source}}}
+                content = json.dumps(parsed)
+            else:
+                parsed = {"done": True}
+
         # Extract thought
         thought = scrub_budget_talk(str(parsed.get("thought", "") or ""))
         if thought:
@@ -3045,15 +3066,15 @@ def stream_agent(
                 done_rejections += 1
                 logger.info(f"Agent attempted premature done in edit mode at step {steps_taken} (rejection #{done_rejections}); enforcing edits.")
 
-                # Safety cap: after 5 rejections, let the agent exit to prevent infinite loop
-                if done_rejections > 5:
-                    logger.warning(f"Agent has been rejected {done_rejections} times. Allowing exit to prevent infinite loop.")
-                    agent_explanation = parsed.get("explanation", thought or "Agent was unable to apply edits after multiple attempts.")
+                if done_rejections >= (3 if is_creation_request else 6):
+                    agent_trace.failure_reason = "no_edit_applied"
                     break
 
                 messages.append({"role": "assistant", "content": content})
 
-                if done_rejections >= 3:
+                if is_creation_request and not workspace.get_buffer().strip():
+                    rejection_msg = empty_write_hint
+                elif done_rejections >= 3:
                     # Final chance — give an extremely explicit instruction
                     if is_expansion or is_broad_request:
                         rejection_msg = (
@@ -3605,10 +3626,9 @@ def stream_agent(
             })
             continue
 
-        # If LLM produced structured output but no tool_call or done
-        # Try to interpret as a direct edit (backward compat with old format)
-        if "proposed_chunk" in parsed or "proposed_code" in parsed:
-            agent_explanation = parsed.get("explanation", thought or "Edit applied.")
+        # Ask mode stays read-only even when the model supplies legacy fields.
+        if mode == "ask" and ("proposed_chunk" in parsed or "proposed_code" in parsed):
+            agent_explanation = parsed.get("explanation", thought)
             break
 
         # Nudge the LLM
@@ -3628,7 +3648,7 @@ def stream_agent(
     agent_explanation = sanitize_agent_explanation(agent_explanation)
 
     # 4a. Safety net: the loop can end without `done` (step budget exhausted, the
-    # legacy proposed_chunk reply, or the LLM provider dropping out mid-run).
+    # or the LLM provider dropping out mid-run).
     # Those edits used to ship without ever being compiled — or, for a provider
     # failure, be thrown away uncompiled; the gate runs here with its
     # deterministic repairs, but no LLM turn.
@@ -3830,7 +3850,15 @@ def stream_agent(
             "passed" if compile_verified and compile_available
             else "skipped" if not compile_available else "not_run"
         )
-        if not workspace.has_changed() and mode == "edit" and target_failures:
+        if agent_trace.failure_reason == "no_edit_applied" and not workspace.has_changed():
+            agent_explanation = ""
+            failure_payload = {
+                "message": f"The assistant returned no usable edit. {file_path} is unchanged.",
+                "operation": "edit",
+                "reason": "No source changes were applied.",
+                "document_unchanged": True,
+            }
+        elif not workspace.has_changed() and mode == "edit" and target_failures:
             agent_trace.failure_reason = "target_not_resolved"
             failure_payload = {
                 "message": SAFE_FAILURE_MESSAGE,
