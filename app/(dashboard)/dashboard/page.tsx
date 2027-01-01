@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -31,9 +32,18 @@ const ACTION_ROW =
 const ACTION_ARROW =
   "size-4 shrink-0 text-ob-muted transition-[color,transform] group-hover:translate-x-0.5 group-hover:text-ob-text";
 const PROJECT_GRID = "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4";
-const DIALOG_OVERLAY = "fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4";
+// The dashboard entrance animation makes its wrapper a containing block for fixed children.
+function DashboardOverlay({ children }: { children: React.ReactNode }) {
+  return createPortal(
+    <div className="ob-app fixed inset-0 z-50 flex overflow-y-auto bg-black/60 p-4">
+      {children}
+    </div>,
+    document.body,
+  );
+}
+
 const DIALOG_PANEL =
-  "flex w-full flex-col gap-4 rounded-xl border border-ob-line bg-ob-card p-6 text-ob-text shadow-[0_16px_48px_rgba(0,0,0,0.32)]";
+  "m-auto flex w-full flex-col gap-4 rounded-xl border border-ob-line bg-ob-card p-6 text-ob-text shadow-[0_16px_48px_rgba(0,0,0,0.32)]";
 const DIALOG_TITLE = "text-[15px] leading-6 font-medium text-ob-text";
 const DIALOG_BODY = "text-[13px] leading-5 text-ob-text-2";
 const DIALOG_FOOTER = "flex justify-end gap-2";
@@ -383,7 +393,7 @@ function DashboardContent() {
 
       {/* Leave confirmation */}
       {leaveConfirmProj && (
-        <div className={DIALOG_OVERLAY}>
+        <DashboardOverlay>
           <div role="alertdialog" aria-modal="true" aria-labelledby="leave-project-title" className={`${DIALOG_PANEL} max-w-sm`}>
             <h3 id="leave-project-title" className={DIALOG_TITLE}>Leave project</h3>
             <p className={DIALOG_BODY}>
@@ -398,12 +408,12 @@ function DashboardContent() {
               </Button>
             </form>
           </div>
-        </div>
+        </DashboardOverlay>
       )}
 
       {/* New project */}
       {newModalOpen && (
-        <div className={DIALOG_OVERLAY}>
+        <DashboardOverlay>
           <div role="dialog" aria-modal="true" aria-labelledby="new-project-title" className={`${DIALOG_PANEL} max-w-md`}>
             <div className="flex flex-col gap-1">
               <h3 id="new-project-title" className={DIALOG_TITLE}>New LaTeX project</h3>
@@ -431,7 +441,7 @@ function DashboardContent() {
               </div>
             </form>
           </div>
-        </div>
+        </DashboardOverlay>
       )}
 
       {/* ZIP import (creates a new project) */}
