@@ -89,7 +89,7 @@ try {
         };
         worker.onerror = event => reject(new Error(event.message));
         setTimeout(()=>reject(new Error("Restore timed out")),60000);
-        worker.postMessage({type:"connect",user:"resume-test",backend:location.origin});
+        worker.postMessage({type:"connect",user:"resume-test"});
       });
       const models = [];
       const restored = await restore("resume-test",{exec:async(cmd,args,opts)=>{
@@ -120,7 +120,7 @@ try {
         };
         worker.onerror = event => reject(new Error(event.message));
         setTimeout(()=>reject(new Error("Retry timed out")),60000);
-        worker.postMessage({type:"connect",user:"retry-test",backend:location.origin});
+        worker.postMessage({type:"connect",user:"retry-test"});
       });
       if (starts !== 1 || prompts !== 2 || !await hasSession("retry-test")) throw new Error("Incorrect warm retry");
     } finally {
@@ -157,15 +157,12 @@ try {
         }
         if (e.data.type === "loginRetry") return reject(new Error("Device sign-in "+e.data.reason));
         if (e.data.type === "failed") return reject(new Error([e.data.stage,e.data.relayState,e.data.detail].join(" / ")));
-        if(e.data.type==="ticket"){
-          const {ticket}=await (await fetch("http://127.0.0.1:43128/api/codex/ticket",{method:"POST"})).json();
-          worker.postMessage({...e.data,ticket});
-        } else if (!completed.has(2) || lastStep < 3) reject(new Error("Missing setup downloads: "+e.data.type));
+        if (!completed.has(2) || lastStep < 3) reject(new Error("Missing setup downloads: "+e.data.type));
         else resolve(e.data.type);
       };
       worker.onerror = e=>reject(new Error(e.message));
       resetTimeout();
-      worker.postMessage(device ? {type:"connect",user:"test",backend:"http://127.0.0.1:43128"} : {type:"smoke"});
+      worker.postMessage(device ? {type:"connect",user:"test"} : {type:"smoke"});
     }), Boolean(process.env.DEVICE_TEST));
     assert.equal(result,process.env.DEVICE_TEST ? "verify" : "passed");
     console.log("Chromium worker smoke passed");
